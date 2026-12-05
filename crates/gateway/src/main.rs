@@ -360,6 +360,7 @@ async fn main() {
         .route("/api/reconstruct", post(handle_reconstruct))
         .route("/api/heal", post(handle_heal))
         .route("/api/download", get(handle_download))
+        .route("/api/download/degraded", get(handle_download_degraded))
         .route("/api/benchmarks/export", get(handle_benchmarks_export))
         .route("/api/system/reset", post(handle_system_reset))
         .route("/ws/telemetry", get(handle_ws_telemetry))
@@ -1489,28 +1490,40 @@ async fn handle_heal(
     }))
 }
 
+fn content_type_for_filename(filename: &str) -> &'static str {
+    let lower = filename.to_lowercase();
+    if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else if lower.ends_with(".webm") {
+        "video/webm"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".txt") || lower.ends_with(".log") || lower.ends_with(".md") {
+        "text/plain; charset=utf-8"
+    } else if lower.ends_with(".json") {
+        "application/json"
+    } else if lower.ends_with(".csv") {
+        "text/csv; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    }
+}
+
 async fn handle_download(State(app): State<AppState>) -> Response {
     let state = app.inner.read().await;
     match (&state.reconstructed_bytes, &state.manifest) {
         (Some(bytes), Some(manifest)) => {
-            let lower = manifest.filename.to_lowercase();
-            let content_type = if lower.ends_with(".mp4") {
-                "video/mp4"
-            } else if lower.ends_with(".webm") {
-                "video/webm"
-            } else if lower.ends_with(".png") {
-                "image/png"
-            } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-                "image/jpeg"
-            } else if lower.ends_with(".gif") {
-                "image/gif"
-            } else if lower.ends_with(".webp") {
-                "image/webp"
-            } else if lower.ends_with(".svg") {
-                "image/svg+xml"
-            } else {
-                "application/octet-stream"
-            };
+            let content_type = content_type_for_filename(&manifest.filename);
             let filename = format!("attachment; filename=\"{}\"", manifest.filename);
             let headers = [
                 (header::CONTENT_TYPE, content_type),
@@ -1524,6 +1537,85 @@ async fn handle_download(State(app): State<AppState>) -> Response {
         )
         .into_response(),
     }
+}
+
+async fn handle_download_degraded(State(app): State<AppState>) -> Response {
+    let (manifest, original_bytes, mesh) = {
+        let state = app.inner.read().await;
+        match &state.manifest {
+            Some(m) => (m.clone(), state.original_bytes.clone(), state.mesh.clone()),
+            None => {
+                return ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "No active file uploaded to assemble degraded output",
+                )
+                .into_response();
+            }
+        }
+    };
+
+    let orig_bytes = original_bytes.unwrap_or_default();
+    let is_text = is_textual_payload(&manifest.filename, &orig_bytes);
+    let shard_len = manifest.shards.first().map(|s| s.size_bytes).unwrap_or(0);
+    let zero_imp = NetworkImpairment::default();
+
+    let mut degraded_bytes = Vec::with_capacity(manifest.original_size);
+
+    for i in 0..DATA_SHARDS {
+        let node_id = i + 1;
+        let start_byte = (i * shard_len).min(manifest.original_size);
+        let end_byte = ((i + 1) * shard_len).min(manifest.original_size);
+        let expected_len = end_byte.saturating_sub(start_byte);
+        if expected_len == 0 {
+            continue;
+        }
+
+        match mesh.read_shard(node_id, i, &zero_imp).await {
+            Ok((bytes, _)) => {
+                // Use actual disk bytes as-is (including any bit-rot corruption)
+                let slice = &bytes[..bytes.len().min(expected_len)];
+                degraded_bytes.extend_from_slice(slice);
+                if slice.len() < expected_len {
+                    degraded_bytes.resize(degraded_bytes.len() + (expected_len - slice.len()), 0);
+                }
+            }
+            Err(_) => {
+                // Node offline: fill missing shard range
+                if is_text {
+                    let marker = format!(
+                        "\n[<<< SHARD D{} LOST — NODE {:02} OFFLINE >>>]\n",
+                        i, node_id
+                    );
+                    let mut filled = Vec::with_capacity(expected_len);
+                    let m_bytes = marker.as_bytes();
+                    let copy_len = m_bytes.len().min(expected_len);
+                    filled.extend_from_slice(&m_bytes[..copy_len]);
+                    if filled.len() < expected_len {
+                        filled.resize(expected_len, b' ');
+                    }
+                    degraded_bytes.extend_from_slice(&filled);
+                } else {
+                    let mut filled = vec![0u8; expected_len];
+                    // Preserve first 512 bytes of original header if D0 is missing so OS viewers can open it
+                    if i == 0 && !orig_bytes.is_empty() {
+                        let header_len = orig_bytes.len().min(512).min(expected_len);
+                        filled[..header_len].copy_from_slice(&orig_bytes[..header_len]);
+                    }
+                    degraded_bytes.extend_from_slice(&filled);
+                }
+            }
+        }
+    }
+
+    degraded_bytes.truncate(manifest.original_size);
+
+    let content_type = content_type_for_filename(&manifest.filename);
+    let disp = format!("attachment; filename=\"DEGRADED_{}\"", manifest.filename);
+    let headers = [
+        (header::CONTENT_TYPE, content_type),
+        (header::CONTENT_DISPOSITION, &disp),
+    ];
+    (StatusCode::OK, headers, degraded_bytes).into_response()
 }
 
 async fn handle_benchmarks_export(State(app): State<AppState>) -> Response {

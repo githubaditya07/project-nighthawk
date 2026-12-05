@@ -582,6 +582,12 @@ export const App: React.FC = () => {
     window.open(`${API_BASE}/api/download`, '_blank');
   };
 
+  // 8b. Download Degraded / Incomplete File
+  const handleDownloadDegraded = () => {
+    playTactileClick();
+    window.open(`${API_BASE}/api/download/degraded`, '_blank');
+  };
+
   // 9. Export Benchmark CSV
   const handleExportCsv = () => {
     playTactileClick();
@@ -1072,6 +1078,16 @@ export const App: React.FC = () => {
                         <Download className="w-3.5 h-3.5" /> Download Exact
                       </button>
                     </div>
+
+                    {state.manifest && (state.active_nodes < 12 || state.manifest.shards.some((s) => s.is_corrupt) || state.nodes.some((n) => n.status !== 'Online')) && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadDegraded}
+                        className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#C8853A] to-[#B5363A] hover:opacity-95 text-white text-xs font-semibold transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <Download className="w-3.5 h-3.5" /> DOWNLOAD INCOMPLETE / DAMAGED FILE
+                      </button>
+                    )}
                   </div>
 
                   {/* Modular ChaosConsole with Judge Chaos Roulette */}
@@ -1219,6 +1235,11 @@ export const App: React.FC = () => {
                   {/* Modular IntegrityMonitor with Live 3-Stage X-Ray & Media Preview */}
                   <IntegrityMonitor
                     hasManifest={Boolean(state.manifest)}
+                    isDegraded={
+                      state.active_nodes < 12 ||
+                      Boolean(state.manifest?.shards.some((s) => s.is_corrupt)) ||
+                      state.nodes.some((n) => n.status !== 'Online')
+                    }
                     originalHash={state.manifest?.original_blake3 || null}
                     reconstructedHash={state.reconstructed_blake3}
                     matched={state.integrity_verified}
@@ -1232,6 +1253,7 @@ export const App: React.FC = () => {
                     simProgress={simProgress}
                     simLabel={simLabel}
                     onDownload={handleDownload}
+                    onDownloadDegraded={handleDownloadDegraded}
                   />
                 </div>
               </div>

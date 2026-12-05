@@ -46,6 +46,7 @@ interface FileStagesResponse {
 
 interface IntegrityMonitorProps {
   hasManifest?: boolean;
+  isDegraded?: boolean;
   originalHash: string | null;
   reconstructedHash: string | null;
   matched: boolean | null;
@@ -59,6 +60,7 @@ interface IntegrityMonitorProps {
   simProgress?: number | null;
   simLabel?: string | null;
   onDownload?: () => void;
+  onDownloadDegraded?: () => void;
 }
 
 interface CorruptedShardPreview {
@@ -136,6 +138,7 @@ const renderShardedHex = (hex: string) => {
 
 export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
   hasManifest = false,
+  isDegraded = false,
   originalHash,
   reconstructedHash,
   matched,
@@ -149,9 +152,12 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
   simProgress = null,
   simLabel = null,
   onDownload,
+  onDownloadDegraded,
 }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewSize, setPreviewSize] = useState<number>(0);
+  const [degradedPreviewUrl, setDegradedPreviewUrl] = useState<string | null>(null);
+  const [degradedImgError, setDegradedImgError] = useState(false);
   const [stages, setStages] = useState<FileStagesResponse | null>(null);
   const [corruptPreview, setCorruptPreview] = useState<CorruptedShardPreview | null>(null);
   const [xrayMode, setXrayMode] = useState<'text' | 'hex'>('text');
@@ -247,7 +253,43 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
     lowerName.endsWith('.jpeg') ||
     lowerName.endsWith('.gif') ||
     lowerName.endsWith('.webp') ||
+    lowerName.endsWith('.bmp') ||
     lowerName.endsWith('.svg');
+
+  const showDegradedDownload =
+    Boolean(hasManifest || stages) &&
+    (isDegraded || (stages ? stages.missing_bytes > 0 || stages.lost_byte_ranges.length > 0 : false));
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+
+    if (!isImage || !showDegradedDownload) {
+      setDegradedPreviewUrl(null);
+      setDegradedImgError(false);
+      return;
+    }
+
+    const loadDegradedImage = async () => {
+      try {
+        setDegradedImgError(false);
+        const res = await fetch(`${apiBase}/api/download/degraded`);
+        if (!res.ok || !active) return;
+        const blob = await res.blob();
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setDegradedPreviewUrl(createdUrl);
+      } catch {
+        if (active) setDegradedImgError(true);
+      }
+    };
+
+    loadDegradedImage();
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [isImage, showDegradedDownload, refreshKey, apiBase]);
 
   return (
     <div className="editorial-card rounded-2xl p-6 space-y-5 reveal-on-scroll">
@@ -498,7 +540,27 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
                   : renderShardedHex(stages.degraded_hex_preview)}
               </div>
 
-              <div className="flex items-center justify-between text-[10px] font-mono-tech">
+              {isImage && showDegradedDownload && (
+                <div className="rounded-lg border border-[#E8AAAC] bg-[#FAEAEA]/50 p-2 space-y-1">
+                  <div className="text-[9px] font-mono-tech uppercase text-[#B5363A] font-semibold">
+                    Damaged Image Render (No Parity)
+                  </div>
+                  {degradedPreviewUrl && !degradedImgError ? (
+                    <img
+                      src={degradedPreviewUrl}
+                      alt="Degraded damaged preview"
+                      onError={() => setDegradedImgError(true)}
+                      className="w-full max-h-24 object-contain rounded bg-[#1A1A1A]/5"
+                    />
+                  ) : (
+                    <div className="text-[10px] font-mono-tech text-[#B5363A] py-2 text-center">
+                      Image bitstream truncated/corrupted — browser decoder rejected damaged chunks (download to inspect).
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tech">
                 <span className="text-[#6B6B6B]">
                   D:{stages.surviving_data_shards}/8 &middot; P:{stages.surviving_parity_shards}/4
                 </span>
@@ -510,6 +572,19 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
                   {stages.degraded_blake3.slice(0, 14)}&hellip;
                 </span>
               </div>
+
+              {showDegradedDownload && (
+                <button
+                  type="button"
+                  onClick={
+                    onDownloadDegraded ||
+                    (() => window.open(`${apiBase}/api/download/degraded`, '_blank'))
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#C8853A] to-[#B5363A] hover:opacity-95 text-white font-sans text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <Download className="w-3.5 h-3.5" /> DOWNLOAD INCOMPLETE / DAMAGED FILE
+                </button>
+              )}
             </div>
 
             {/* Column 3: RS(8,4) RESTORED OUTPUT */}
@@ -564,7 +639,7 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
                     onClick={onDownload}
                     className="px-2 py-1 rounded-md bg-[#7A9E7E] hover:bg-[#6A8E6E] text-white font-sans font-medium flex items-center gap-1 shrink-0 transition-all"
                   >
-                    <Download className="w-3 h-3" /> Download Restored File
+                    <Download className="w-3 h-3" /> DOWNLOAD FULLY RESTORED FILE
                   </button>
                 )}
               </div>

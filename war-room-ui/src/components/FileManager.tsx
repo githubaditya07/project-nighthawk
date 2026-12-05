@@ -5,18 +5,22 @@ import { FileManifest } from '../types';
 interface FileManagerProps {
   manifest: FileManifest | null;
   canDownload: boolean;
+  isDegraded?: boolean;
   onUploadFile: (file: File) => void;
   onGenerateAndUpload: (sizeMb: number) => void;
   onDownload: () => void;
+  onDownloadDegraded?: () => void;
   isUploading: boolean;
 }
 
 export const FileManager: React.FC<FileManagerProps> = ({
   manifest,
   canDownload,
+  isDegraded = false,
   onUploadFile,
   onGenerateAndUpload,
   onDownload,
+  onDownloadDegraded,
   isUploading,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
@@ -141,8 +145,18 @@ export const FileManager: React.FC<FileManagerProps> = ({
         </div>
       )}
 
-      {/* Download Action */}
-      <div className="mt-4">
+      {/* Download Actions */}
+      <div className="mt-4 space-y-2">
+        {manifest && isDegraded && onDownloadDegraded && (
+          <button
+            type="button"
+            onClick={onDownloadDegraded}
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl font-sans text-xs font-semibold tracking-wide bg-gradient-to-r from-[#C8853A] to-[#B5363A] hover:opacity-95 text-white shadow-sm active:scale-95 transition-all duration-300"
+          >
+            <Download className="w-4 h-4" />
+            DOWNLOAD INCOMPLETE / DAMAGED FILE
+          </button>
+        )}
         <button
           onClick={onDownload}
           disabled={!canDownload}
@@ -153,7 +167,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
           }`}
         >
           <Download className="w-4 h-4" />
-          {canDownload ? 'Download Recovered File (Bit-Exact)' : 'Download Standby (Reconstruct First)'}
+          {canDownload ? 'DOWNLOAD FULLY RESTORED FILE' : 'Download Standby (Reconstruct First)'}
         </button>
       </div>
     </div>
