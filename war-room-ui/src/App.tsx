@@ -1154,6 +1154,7 @@ export const App: React.FC = () => {
 
                   {/* Modular ChaosConsole with Judge Chaos Roulette */}
                   <ChaosConsole
+                    hasManifest={Boolean(state.manifest)}
                     nodes={state.nodes}
                     onKillNodes={(count, random) => handleKillNodes(count, random)}
                     onCorruptShard={handleCorruptShard}
