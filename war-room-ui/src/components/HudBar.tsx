@@ -10,8 +10,20 @@ interface HudBarProps {
 }
 
 export const HudBar: React.FC<HudBarProps> = ({ state, onReset, isResetting, lastRecoveryMs }) => {
-  const isHealthy = state.active_nodes === 12;
-  const isDegraded = state.active_nodes >= 8 && state.active_nodes < 12;
+  const offlineCount = state.nodes.filter((n) => n.status === 'Offline').length;
+  const corruptedCount = state.nodes.filter((n) => n.status === 'Degraded').length;
+  const validShards = Math.max(0, 12 - offlineCount - corruptedCount);
+  const validDataShards = state.nodes
+    .slice(0, 8)
+    .filter((n) => n.status !== 'Offline' && n.status !== 'Degraded').length;
+  const parityRemaining = state.nodes
+    .slice(8, 12)
+    .filter((n) => n.status !== 'Offline' && n.status !== 'Degraded').length;
+  const rawDataLossPct = ((8 - validDataShards) / 8) * 100;
+
+  const isHealthy = validShards === 12;
+  const isDegraded = validShards >= 8 && validShards < 12;
+  const isUnrecoverable = validShards < 8;
 
   const integrityVerified = state.integrity_verified;
 
@@ -54,7 +66,7 @@ export const HudBar: React.FC<HudBarProps> = ({ state, onReset, isResetting, las
             />
             <div>
               <div className="text-[10px] text-mid-grey uppercase font-sans font-medium tracking-wider">
-                Active Nodes
+                Valid Shards
               </div>
               <div className="text-sm font-semibold font-mono text-charcoal leading-tight">
                 <span
@@ -62,25 +74,34 @@ export const HudBar: React.FC<HudBarProps> = ({ state, onReset, isResetting, las
                     isHealthy ? 'text-sage' : isDegraded ? 'text-amber' : 'text-cherry'
                   }
                 >
-                  {state.active_nodes}
+                  {validShards}
                 </span>
                 <span className="text-mid-grey/70">/12</span>
               </div>
             </div>
           </div>
 
-          {/* Redundancy Status */}
+          {/* Raw Data Loss & Parity Remaining */}
           <div className="bg-beige-light border border-border rounded-xl px-3.5 py-1.5 flex items-center gap-2.5">
             <Activity className="w-4 h-4 text-powder-blue-dark" />
             <div>
               <div className="text-[10px] text-mid-grey uppercase font-sans font-medium tracking-wider">
-                Redundancy
+                Raw Loss &middot; Parity
               </div>
               <div className="text-sm font-semibold font-mono text-charcoal leading-tight">
-                1.50x <span className="text-powder-blue-dark">RS(8,4)</span>
+                <span className={rawDataLossPct > 0 ? 'text-cherry' : 'text-sage'}>
+                  {rawDataLossPct.toFixed(1)}%
+                </span>{' '}
+                <span className="text-mid-grey/70">&middot; P:{parityRemaining}/4</span>
               </div>
             </div>
           </div>
+
+          {isUnrecoverable && (
+            <div className="bg-cherry-bg border border-cherry-light rounded-xl px-3 py-1.5 text-[11px] font-mono font-bold text-cherry">
+              CRITICAL: RECONSTRUCTION NOT POSSIBLE ({validShards}/12)
+            </div>
+          )}
 
           {/* Recovery Latency */}
           <div className="bg-beige-light border border-border rounded-xl px-3.5 py-1.5 flex items-center gap-2.5">

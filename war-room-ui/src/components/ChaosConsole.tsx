@@ -13,6 +13,7 @@ export interface ChaosLogItem {
 }
 
 interface ChaosConsoleProps {
+  hasManifest?: boolean;
   nodes: NodeInfo[];
   onKillNodes: (count: number, random: boolean) => void;
   onCorruptShard: (nodeId: number) => void;
@@ -30,6 +31,7 @@ interface ChaosConsoleProps {
 }
 
 export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
+  hasManifest = false,
   nodes,
   onKillNodes,
   onCorruptShard,
@@ -45,11 +47,21 @@ export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
   logs,
   onClearLogs,
 }) => {
-  const offlineCount = 12 - activeNodes;
+  const offlineCount = nodes.filter((n) => n.status === 'Offline').length;
+  const corruptedCount = nodes.filter((n) => n.status === 'Degraded').length;
+  const validShards = Math.max(0, 12 - offlineCount - corruptedCount);
+  const validDataShards = nodes
+    .slice(0, 8)
+    .filter((n) => n.status !== 'Offline' && n.status !== 'Degraded').length;
+  const parityRemaining = nodes
+    .slice(8, 12)
+    .filter((n) => n.status !== 'Offline' && n.status !== 'Degraded').length;
+  const rawDataLossPct = ((8 - validDataShards) / 8) * 100;
+  const invalidCount = offlineCount + corruptedCount;
 
   return (
     <div className="editorial-card rounded-2xl p-6 sm:p-7 space-y-5 reveal-on-scroll">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-[#1A1A1A] flex items-center gap-2">
           <Sliders className="w-4 h-4 text-[#4D8FB8]" />
           <span>Chaos &amp; Healing Controls</span>
@@ -59,24 +71,57 @@ export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
           className="font-mono-tech text-xs px-2.5 py-1 rounded-full border"
           style={{
             backgroundColor:
-              offlineCount > 4 ? '#FAEAEA' : offlineCount > 0 ? '#FBF2E8' : '#EAF2EA',
+              validShards < 8 ? '#FAEAEA' : invalidCount > 0 ? '#FBF2E8' : '#EAF2EA',
             color:
-              offlineCount > 4 ? '#B5363A' : offlineCount > 0 ? '#C8853A' : '#7A9E7E',
+              validShards < 8 ? '#B5363A' : invalidCount > 0 ? '#C8853A' : '#7A9E7E',
             borderColor:
-              offlineCount > 4 ? '#E8AAAC' : offlineCount > 0 ? '#E8C89A' : '#B4CDB6',
+              validShards < 8 ? '#E8AAAC' : invalidCount > 0 ? '#E8C89A' : '#B4CDB6',
           }}
         >
-          {activeNodes} / 12 Shards
+          Valid Shards: {validShards}/12
         </span>
       </div>
+
+      <div className="grid grid-cols-3 gap-2 text-[11px] font-mono-tech bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl p-2.5">
+        <div>
+          <span className="text-[#6B6B6B] block text-[9px] uppercase">Faults (Off+Cor)</span>
+          <span className={invalidCount > 4 ? 'text-[#B5363A] font-bold' : 'text-[#1A1A1A] font-semibold'}>
+            {offlineCount}+{corruptedCount} = {invalidCount}
+          </span>
+        </div>
+        <div>
+          <span className="text-[#6B6B6B] block text-[9px] uppercase">Raw Data Loss</span>
+          <span className={rawDataLossPct > 0 ? 'text-[#B5363A] font-semibold' : 'text-[#7A9E7E] font-semibold'}>
+            {rawDataLossPct.toFixed(1)}%
+          </span>
+        </div>
+        <div>
+          <span className="text-[#6B6B6B] block text-[9px] uppercase">Parity Left</span>
+          <span className={parityRemaining === 0 ? 'text-[#C8853A] font-semibold' : 'text-[#4D8FB8] font-semibold'}>
+            {parityRemaining}/4
+          </span>
+        </div>
+      </div>
+
+      {validShards < 8 && (
+        <div className="bg-[#FAEAEA] border border-[#B5363A] rounded-xl p-3 text-xs font-mono-tech font-bold text-[#B5363A] text-center">
+          CRITICAL: RECONSTRUCTION NOT POSSIBLE ({validShards}/12 VALID SHARDS — BELOW k=8 THRESHOLD)
+        </div>
+      )}
+
+      {!hasManifest && (
+        <div className="bg-[#FAF7F2] border border-[#D4D0CA] rounded-xl p-2.5 text-[11px] font-mono-tech text-[#6B6B6B] text-center">
+          Upload a file first to enable chaos, node kills, bit-rot, and self-healing controls.
+        </div>
+      )}
 
       {/* Prominent Judge Chaos Roulette Stress Trigger */}
       <button
         id="btn-chaos-roulette"
         type="button"
         onClick={onChaosRoulette}
-        disabled={isProcessing}
-        className="w-full px-4 py-3.5 rounded-xl bg-gradient-to-r from-[#B5363A] to-[#C8853A] hover:opacity-95 text-white text-xs sm:text-sm font-semibold tracking-wide transition-all shadow-md active:scale-[0.99] flex items-center justify-center gap-2.5 disabled:opacity-45"
+        disabled={isProcessing || !hasManifest}
+        className="w-full px-4 py-3.5 rounded-xl bg-gradient-to-r from-[#B5363A] to-[#C8853A] hover:opacity-95 text-white text-xs sm:text-sm font-semibold tracking-wide transition-all shadow-md active:scale-[0.99] flex items-center justify-center gap-2.5 disabled:opacity-45 disabled:cursor-not-allowed"
       >
         <Dices className="w-4 h-4" />
         <span>JUDGE CHAOS ROULETTE (MAX 4-FAULT STRESS)</span>
@@ -87,8 +132,8 @@ export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
           id="btn-kill-2"
           type="button"
           onClick={() => onKillNodes(2, false)}
-          disabled={isProcessing || activeNodes <= 8}
-          className="px-4 py-3 rounded-xl bg-[#FAEAEA] hover:bg-[#F5D8D8] border border-[#E8AAAC] text-[#B5363A] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45"
+          disabled={isProcessing || !hasManifest || activeNodes === 0}
+          className="px-4 py-3 rounded-xl bg-[#FAEAEA] hover:bg-[#F5D8D8] border border-[#E8AAAC] text-[#B5363A] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <ZapOff className="w-4 h-4" />
           <span>Kill 2 Nodes</span>
@@ -98,8 +143,8 @@ export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
           id="btn-kill-4"
           type="button"
           onClick={() => onKillNodes(4, false)}
-          disabled={isProcessing || activeNodes < 12}
-          className="px-4 py-3 rounded-xl bg-[#FAEAEA] hover:bg-[#F5D8D8] border border-[#E8AAAC] text-[#B5363A] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45"
+          disabled={isProcessing || !hasManifest || activeNodes < 4}
+          className="px-4 py-3 rounded-xl bg-[#FAEAEA] hover:bg-[#F5D8D8] border border-[#E8AAAC] text-[#B5363A] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <Skull className="w-4 h-4" />
           <span>Kill 4 Nodes (Max)</span>
@@ -115,8 +160,8 @@ export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
               : nodes[0];
             if (target) onCorruptShard(target.node_id);
           }}
-          disabled={isProcessing}
-          className="px-4 py-3 rounded-xl bg-[#FBF2E8] hover:bg-[#F5E4CF] border border-[#E8C89A] text-[#C8853A] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45"
+          disabled={isProcessing || !hasManifest}
+          className="px-4 py-3 rounded-xl bg-[#FBF2E8] hover:bg-[#F5E4CF] border border-[#E8C89A] text-[#C8853A] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <ShieldAlert className="w-4 h-4" />
           <span>Bit-Rot (Blake3)</span>
@@ -126,8 +171,8 @@ export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
           id="btn-heal-mesh"
           type="button"
           onClick={onSelfHeal}
-          disabled={isProcessing}
-          className="px-4 py-3 rounded-xl bg-[#EAF2EA] hover:bg-[#DCEAD8] border border-[#B4CDB6] text-[#7A9E7E] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45"
+          disabled={isProcessing || !hasManifest}
+          className="px-4 py-3 rounded-xl bg-[#EAF2EA] hover:bg-[#DCEAD8] border border-[#B4CDB6] text-[#7A9E7E] text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
         >
           <Sparkles className="w-4 h-4" />
           <span>Auto-Heal to 12/12</span>

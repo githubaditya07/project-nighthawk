@@ -631,10 +631,10 @@ export const App: React.FC = () => {
   const degradedOrOffline = offlineCount + corruptedCount;
 
   const badgeText = `${activeCount} / 12 ${offlineCount === 0 && corruptedCount === 0
-      ? 'Healthy'
-      : offlineCount <= 4
-        ? 'Recoverable'
-        : 'Critical'
+    ? 'Healthy'
+    : offlineCount <= 4
+      ? 'Recoverable'
+      : 'Critical'
     }`;
 
   const selectedShard = state.manifest?.shards.find(
@@ -1061,8 +1061,27 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleReconstruct}
-                        disabled={isProcessing || !state.manifest}
-                        className="px-3 py-2.5 rounded-xl bg-[#4D8FB8] hover:bg-[#7BAFD4] text-white text-xs font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-45"
+                        disabled={
+                          isProcessing ||
+                          !state.manifest ||
+                          Math.max(
+                            0,
+                            12 -
+                            state.nodes.filter((n) => n.status === 'Offline').length -
+                            state.nodes.filter((n) => n.status === 'Degraded').length
+                          ) < 8
+                        }
+                        title={
+                          Math.max(
+                            0,
+                            12 -
+                            state.nodes.filter((n) => n.status === 'Offline').length -
+                            state.nodes.filter((n) => n.status === 'Degraded').length
+                          ) < 8
+                            ? 'Need >= 8 valid shards; 5+ shards lost/corrupted'
+                            : 'Reconstruct original file from surviving shards'
+                        }
+                        className="px-3 py-2.5 rounded-xl bg-[#4D8FB8] hover:bg-[#7BAFD4] text-white text-xs font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Cpu className="w-3.5 h-3.5" /> Reconstruct File
                       </button>
@@ -1071,8 +1090,8 @@ export const App: React.FC = () => {
                         onClick={handleDownload}
                         disabled={!state.can_download}
                         className={`px-3 py-2.5 rounded-xl text-xs font-medium transition-all flex items-center justify-center gap-1.5 ${state.can_download
-                            ? 'bg-[#7A9E7E] hover:bg-[#6A8E6E] text-white'
-                            : 'bg-[#F5F0E8] border border-[#E8E4DC] text-[#6B6B6B] cursor-not-allowed'
+                          ? 'bg-[#7A9E7E] hover:bg-[#6A8E6E] text-white'
+                          : 'bg-[#F5F0E8] border border-[#E8E4DC] text-[#6B6B6B] cursor-not-allowed'
                           }`}
                       >
                         <Download className="w-3.5 h-3.5" /> Download Exact

@@ -27,6 +27,7 @@ interface CorruptedShardPreview {
 }
 
 interface NodeDrawerProps {
+  hasManifest?: boolean;
   node: NodeInfo | null;
   shard: ShardMeta | undefined;
   apiBase?: string;
@@ -45,6 +46,7 @@ const STATUS_STYLE = {
 };
 
 export const NodeDrawer: React.FC<NodeDrawerProps> = ({
+  hasManifest = false,
   node,
   shard,
   apiBase = '',
@@ -360,11 +362,16 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
 
       {/* Action Buttons for this specific node */}
       <div className="pt-5 mt-5 border-t border-[#E8E4DC] flex flex-col gap-2">
+        {!hasManifest && (
+          <div className="text-[11px] font-mono-tech text-[#6B6B6B] text-center pb-1">
+            Upload a file first to run chaos or healing on this node.
+          </div>
+        )}
         <button
           type="button"
           onClick={() => onCorruptNode(node.node_id)}
-          disabled={node.status === 'Offline'}
-          className="w-full bg-[#FBF2E8] hover:bg-[#F5E4CF] text-[#C8853A] border border-[#E8C89A] rounded-xl py-2.5 text-xs font-semibold transition-all disabled:opacity-40"
+          disabled={!hasManifest || node.status === 'Offline' || node.status === 'Degraded'}
+          className="w-full bg-[#FBF2E8] hover:bg-[#F5E4CF] text-[#C8853A] border border-[#E8C89A] rounded-xl py-2.5 text-xs font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
         >
           Corrupt Shard (Flip Bytes on Disk)
         </button>
@@ -372,8 +379,8 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
           <button
             type="button"
             onClick={() => onKillNode(node.node_id)}
-            disabled={node.status === 'Offline'}
-            className="bg-[#FAEAEA] hover:bg-[#F5D8D8] text-[#B5363A] border border-[#E8AAAC] rounded-xl py-2.5 text-xs font-semibold transition-all disabled:opacity-40"
+            disabled={!hasManifest || node.status === 'Offline'}
+            className="bg-[#FAEAEA] hover:bg-[#F5D8D8] text-[#B5363A] border border-[#E8AAAC] rounded-xl py-2.5 text-xs font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {node.status === 'Offline' ? 'Offline' : 'Kill Node'}
           </button>
@@ -381,7 +388,8 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             <button
               type="button"
               onClick={onHealMesh}
-              className="bg-[#EAF2EA] hover:bg-[#DCEAD8] text-[#7A9E7E] border border-[#B4CDB6] rounded-xl py-2.5 text-xs font-semibold transition-all"
+              disabled={!hasManifest}
+              className="bg-[#EAF2EA] hover:bg-[#DCEAD8] text-[#7A9E7E] border border-[#B4CDB6] rounded-xl py-2.5 text-xs font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Heal Mesh
             </button>

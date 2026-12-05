@@ -27,8 +27,16 @@ interface FileStagesResponse {
   original_blake3: string;
   original_text_preview: string;
   original_hex_preview: string;
+  valid_shards: number;
   surviving_data_shards: number;
   surviving_parity_shards: number;
+  offline_shards: number;
+  corrupted_shards: number;
+  total_invalid_shards: number;
+  raw_data_loss_pct: number;
+  mesh_redundancy_loss_pct: number;
+  is_recoverable: boolean;
+  status_banner: string;
   missing_bytes: number;
   missing_pct: number;
   degraded_blake3: string;
@@ -449,6 +457,21 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
       {/* LIVE DATA X-RAY: BEFORE -> CHAOS -> RESTORED */}
       {stages && (
         <div className="bg-[#FAF7F2] border border-[#E8E4DC] rounded-2xl p-4 space-y-3">
+          {!stages.is_recoverable && (
+            <div className="bg-[#FAEAEA] border-2 border-[#B5363A] rounded-xl p-3 flex items-center gap-2.5 text-xs font-mono-tech font-bold text-[#B5363A]">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                CRITICAL: RECONSTRUCTION NOT POSSIBLE ({stages.valid_shards}/12 VALID SHARDS &mdash; BELOW k=8 THRESHOLD)
+              </span>
+            </div>
+          )}
+
+          {stages.is_recoverable && stages.surviving_data_shards === 8 && stages.surviving_parity_shards < 4 && (
+            <div className="bg-[#FBF2E8] border border-[#E8C89A] rounded-xl p-2.5 text-[11px] font-mono-tech text-[#C8853A]">
+              {stages.status_banner} (Raw Data Loss: {stages.raw_data_loss_pct.toFixed(1)}%)
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E4DC] pb-2.5">
             <div>
               <div className="text-xs font-semibold text-[#1A1A1A] flex items-center gap-1.5">
@@ -456,7 +479,7 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
                 LIVE DATA X-RAY: BEFORE &rarr; CHAOS &rarr; RESTORED
               </div>
               <div className="text-[11px] text-[#6B6B6B] font-mono-tech">
-                {stages.filename} &middot; {stages.original_size.toLocaleString()} bytes
+                {stages.filename} &middot; {stages.original_size.toLocaleString()} bytes &middot; Valid Shards: {stages.valid_shards}/12 &middot; Raw Data Loss: {stages.raw_data_loss_pct.toFixed(1)}% &middot; Parity Remaining: {stages.surviving_parity_shards}/4
               </div>
             </div>
 
