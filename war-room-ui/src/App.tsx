@@ -397,13 +397,17 @@ export const App: React.FC = () => {
         body: formData,
       });
       if (res.ok) {
+        const uploadedManifest = await res.json();
+        setState((prev) => (prev ? { ...prev, manifest: uploadedManifest } : prev));
         await fetchState();
         setInspectRefreshKey((k) => k + 1);
         finishSimProgress('RS(8,4) Encoding & Distribution Complete');
         playHealChime(2, weatherEnabled);
         showToast(`Encoded "${file.name}" across 12 RS(8,4) shards.`, '#7A9E7E');
       } else {
+        const errBody = await res.json().catch(() => ({ error: 'Upload failed' }));
         setSimProgress(null);
+        showToast(errBody.error || 'Upload failed', '#B5363A');
       }
     } catch (e) {
       console.error('Upload failed:', e);
@@ -440,19 +444,21 @@ export const App: React.FC = () => {
   const handleKillNodes = async (count: number, random: boolean, nodeIds?: number[]) => {
     setIsProcessing(true);
     try {
-      await fetch(`${API_BASE}/api/chaos/kill`, {
+      const res = await fetch(`${API_BASE}/api/chaos/kill`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ count, random, node_ids: nodeIds }),
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ error: 'Kill nodes failed' }));
+        showToast(errBody.error || 'Kill nodes failed', '#B5363A');
+        return;
+      }
       await fetchState();
       setInspectRefreshKey((k) => k + 1);
       setLightningTrigger((k) => k + 1);
       playThunderStrike(weatherEnabled);
-      if (count > 4) {
-        showToast(`Simulated ${count}-node failure. Data remains ${count / 12 * 100}% intact.`, '#B5363A');
-      }
-      showToast(`Simulated ${count}-node failure. Data remains ${count / 12 * 100}% intact.`, '#B5363A');
+      showToast(`Simulated ${count}-node failure.`, '#B5363A');
     } catch (e) {
       console.error('Kill nodes failed:', e);
     } finally {
@@ -464,11 +470,16 @@ export const App: React.FC = () => {
   const handleCorruptShard = async (nodeId: number) => {
     setIsProcessing(true);
     try {
-      await fetch(`${API_BASE}/api/chaos/corrupt`, {
+      const res = await fetch(`${API_BASE}/api/chaos/corrupt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ node_id: nodeId }),
       });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ error: 'Corrupt shard failed' }));
+        showToast(errBody.error || 'Corrupt shard failed', '#B5363A');
+        return;
+      }
       await fetchState();
       setInspectRefreshKey((k) => k + 1);
       playBitRotGlitch();
@@ -485,17 +496,20 @@ export const App: React.FC = () => {
     setIsProcessing(true);
     try {
       const res = await fetch(`${API_BASE}/api/chaos/roulette`, { method: 'POST' });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ error: 'Chaos roulette failed' }));
+        showToast(errBody.error || 'Chaos roulette failed', '#B5363A');
+        return;
+      }
       await fetchState();
       setInspectRefreshKey((k) => k + 1);
       setLightningTrigger((k) => k + 1);
       playThunderStrike(weatherEnabled);
-      if (res.ok) {
-        const data = await res.json();
-        showToast(
-          `CHAOS ROULETTE: Killed [${data.killed_nodes.join(',')}], corrupted N-${data.corrupted_node_id ?? '—'}, 35% loss!`,
-          '#B5363A'
-        );
-      }
+      const data = await res.json();
+      showToast(
+        `CHAOS ROULETTE: Killed [${data.killed_nodes.join(',')}], corrupted N-${data.corrupted_node_id ?? '—'}, 35% loss!`,
+        '#B5363A'
+      );
     } catch (e) {
       console.error('Chaos roulette failed:', e);
     } finally {
