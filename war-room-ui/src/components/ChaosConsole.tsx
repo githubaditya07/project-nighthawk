@@ -2,6 +2,7 @@ import React from 'react';
 import { Skull, ZapOff, ShieldAlert, Sparkles, Sliders, Dices } from 'lucide-react';
 import { DropletStats, NodeInfo } from '../types';
 import { DropletCanvas } from './DropletCanvas';
+import { EventTimeline } from './EventTimeline';
 
 export interface ChaosLogItem {
   id: string;
@@ -161,50 +162,8 @@ export const ChaosConsole: React.FC<ChaosConsoleProps> = ({
       {/* Live Fountain-Droplet Packet Stream Canvas */}
       <DropletCanvas packetLossPct={currentLossPct} dropletStats={dropletStats} />
 
-      {/* Live Event Log */}
-      <div className="bg-[#F5F0E8] border border-[#E8E4DC] rounded-xl p-4">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-mono-tech uppercase tracking-wider text-[#6B6B6B]">
-            War-Room Event Stream
-          </span>
-          <button
-            type="button"
-            onClick={onClearLogs}
-            className="text-[10px] font-mono-tech text-[#6B6B6B] hover:text-[#1A1A1A] underline"
-          >
-            Clear
-          </button>
-        </div>
-        <div
-          id="event-log"
-          className="space-y-1.5 text-xs font-mono-tech text-[#2D2D2D] max-h-36 overflow-y-auto"
-        >
-          {logs.length === 0 ? (
-            <div>
-              <span style={{ color: '#7A9E7E', fontWeight: 600 }}>[OK]</span> 12/12 nodes ready
-              for RS(8,4) distribution.
-            </div>
-          ) : (
-            logs.slice(0, 12).map((log) => {
-              const lvl = log.level.toUpperCase();
-              const tagColor =
-                lvl === 'ERROR'
-                  ? '#B5363A'
-                  : lvl === 'WARN'
-                  ? '#C8853A'
-                  : lvl === 'SUCCESS'
-                  ? '#7A9E7E'
-                  : '#4D8FB8';
-              return (
-                <div key={log.id}>
-                  <span style={{ color: tagColor, fontWeight: 600 }}>[{log.code || lvl}]</span>{' '}
-                  {log.message}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
+      {/* War-Room Live Event Stream */}
+      <EventTimeline logs={logs} onClearLogs={onClearLogs} />
     </div>
   );
 };

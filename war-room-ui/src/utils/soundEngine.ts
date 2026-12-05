@@ -42,22 +42,22 @@ export function ensureAmbientBed(sfxEnabled: boolean, weatherEnabled: boolean) {
       b0 = 0.997 * b0 + white * 0.029;
       b1 = 0.985 * b1 + white * 0.032;
       b2 = 0.950 * b2 + white * 0.048;
-      ch[i] = (b0 + b1 + b2 + white * 0.015) * 0.45;
+      ch[i] = (b0 + b1 + b2 + white * 0.025) * 0.85;
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 520;
-    bp.Q.value = 0.65;
+    bp.frequency.value = 620;
+    bp.Q.value = 0.55;
     ambientGain = ctx.createGain();
     ambientGain.gain.value = 0.0001;
     src.connect(bp).connect(ambientGain).connect(ctx.destination);
     src.start();
   }
   if (ambientGain) {
-    ambientGain.gain.setTargetAtTime(0.045, ctx.currentTime, 0.35);
+    ambientGain.gain.setTargetAtTime(0.68, ctx.currentTime, 0.35);
   }
 }
 
@@ -65,8 +65,8 @@ export function duckAmbientBed(durationSec = 0.7, weatherEnabled = true) {
   if (!ambientGain || !audioCtx || !sfxEnabledState || !weatherEnabled) return;
   const now = audioCtx.currentTime;
   ambientGain.gain.cancelScheduledValues(now);
-  ambientGain.gain.setTargetAtTime(0.008, now, 0.04);
-  ambientGain.gain.setTargetAtTime(0.045, now + durationSec, 0.3);
+  ambientGain.gain.setTargetAtTime(0.18, now, 0.04);
+  ambientGain.gain.setTargetAtTime(0.68, now + durationSec, 0.3);
 }
 
 export function playTactileClick() {

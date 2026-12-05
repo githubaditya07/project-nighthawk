@@ -11,6 +11,21 @@ interface NodeInspectData {
   blake3_hash: string;
 }
 
+interface CorruptedShardPreview {
+  node_id: number;
+  shard_id: number;
+  is_corrupt: boolean;
+  file_path: string;
+  size_bytes: number;
+  expected_blake3: string;
+  actual_blake3: string;
+  clean_text_preview: string;
+  corrupted_text_preview: string;
+  clean_hex_bytes: string[];
+  corrupted_hex_bytes: string[];
+  diff_indices: number[];
+}
+
 interface NodeDrawerProps {
   node: NodeInfo | null;
   shard: ShardMeta | undefined;
@@ -40,15 +55,25 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
   onHealMesh,
 }) => {
   const [inspectData, setInspectData] = useState<NodeInspectData | null>(null);
+  const [corruptPreview, setCorruptPreview] = useState<CorruptedShardPreview | null>(null);
   const [isInspectLoading, setIsInspectLoading] = useState(false);
 
   const fetchInspect = async (nodeId: number) => {
     setIsInspectLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/node/${nodeId}/inspect`);
-      if (res.ok) {
-        const data: NodeInspectData = await res.json();
+      const [inspectRes, corruptRes] = await Promise.all([
+        fetch(`${apiBase}/api/node/${nodeId}/inspect`),
+        fetch(`${apiBase}/api/shard/${nodeId}/corrupted-preview`),
+      ]);
+      if (inspectRes.ok) {
+        const data: NodeInspectData = await inspectRes.json();
         setInspectData(data);
+      }
+      if (corruptRes.ok) {
+        const cData: CorruptedShardPreview = await corruptRes.json();
+        setCorruptPreview(cData.is_corrupt ? cData : null);
+      } else {
+        setCorruptPreview(null);
       }
     } catch (err) {
       console.error('Failed to inspect node disk:', err);
@@ -60,10 +85,20 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
   useEffect(() => {
     if (!node) {
       setInspectData(null);
+      setCorruptPreview(null);
       return;
     }
     fetchInspect(node.node_id);
   }, [node?.node_id, node?.status, refreshTrigger]);
+
+  useEffect(() => {
+    if (!node) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [node, onClose]);
 
   if (!node) return null;
 
@@ -75,27 +110,33 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
 
   return (
     <div
-      id="node-inspector"
-      className="fixed inset-y-0 right-0 z-50 w-96 max-w-full bg-[#FFFFFF]/95 backdrop-blur-xl border-l border-[#E8E4DC] p-6 flex flex-col justify-between shadow-2xl overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#1A1A1A]/35 backdrop-blur-sm flex justify-end"
+      onClick={onClose}
     >
-      <div>
+      <div
+        id="node-inspector"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg max-h-screen bg-[#FFFFFF]/95 backdrop-blur-xl border-l border-[#E8E4DC] p-6 flex flex-col justify-between shadow-2xl overflow-y-auto"
+      >
+      <div className="min-w-0">
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-[#E8E4DC]">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[#FAF7F2] border border-[#E8E4DC]">
+        <div className="flex items-center justify-between pb-4 border-b border-[#E8E4DC] gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-[#FAF7F2] border border-[#E8E4DC] shrink-0">
               <Server className="w-4 h-4 text-[#4D8FB8]" />
             </div>
-            <h2 className="text-xl font-serif-editorial text-[#1A1A1A] tracking-tight">
+            <h2 className="text-xl font-serif-editorial text-[#1A1A1A] tracking-tight truncate">
               {node.name}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-[#6B6B6B] hover:text-[#1A1A1A] p-1.5 rounded-lg hover:bg-[#FAF7F2] transition-colors"
+            className="shrink-0 bg-[#FAF7F2] hover:bg-[#1A1A1A] text-[#1A1A1A] hover:text-[#FAF7F2] border border-[#D4D0CA] p-2 rounded-xl transition-colors"
             aria-label="Close inspector"
+            title="Close (Esc)"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -223,6 +264,67 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             )}
           </div>
 
+          {/* Corrupted File & Byte Diff Inspector */}
+          {corruptPreview && (
+            <div className="mt-4 bg-[#FAEAEA] border border-[#E8AAAC] rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono-tech font-bold uppercase text-[#B5363A]">
+                  Corrupted File &amp; Byte Diff Inspector
+                </span>
+                <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#FFFFFF] border border-[#E8AAAC] text-[#B5363A]">
+                  {corruptPreview.diff_indices.length} flipped bytes
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 font-mono-tech text-[10px]">
+                <div className="bg-[#FFFFFF] border border-[#B4CDB6] rounded-lg p-2">
+                  <div className="text-[9px] uppercase text-[#7A9E7E] font-semibold mb-1">
+                    Clean Original Shard Slice
+                  </div>
+                  <pre className="max-h-20 overflow-auto whitespace-pre-wrap break-all text-[#1A1A1A]">
+                    {corruptPreview.clean_text_preview || '(Empty)'}
+                  </pre>
+                </div>
+                <div className="bg-[#FFFFFF] border border-[#E8AAAC] rounded-lg p-2">
+                  <div className="text-[9px] uppercase text-[#B5363A] font-semibold mb-1">
+                    Corrupted Disk Bytes (Before Blake3 Reject)
+                  </div>
+                  <pre className="max-h-20 overflow-auto whitespace-pre-wrap break-all text-[#B5363A]">
+                    {corruptPreview.corrupted_text_preview || '(Empty)'}
+                  </pre>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[9px] font-mono-tech uppercase text-[#B5363A] font-semibold mb-1">
+                  64-Byte Hex Diff (Flipped Bytes Highlighted)
+                </div>
+                <div className="bg-[#FFFFFF] border border-[#E8AAAC] rounded-lg p-2 flex flex-wrap gap-1 font-mono-tech text-[10px]">
+                  {corruptPreview.corrupted_hex_bytes.map((hex, idx) => {
+                    const flipped = corruptPreview.diff_indices.includes(idx);
+                    return (
+                      <span
+                        key={idx}
+                        title={
+                          flipped
+                            ? `Byte ${idx}: Clean ${corruptPreview.clean_hex_bytes[idx]} -> Disk ${hex}`
+                            : `Byte ${idx}: ${hex}`
+                        }
+                        className={`px-1 rounded ${
+                          flipped
+                            ? 'bg-[#B5363A] text-white font-bold'
+                            : 'text-[#6B6B6B]'
+                        }`}
+                      >
+                        {hex}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Expected Manifest Metadata */}
           {shard && (
             <div className="mt-4 pt-2">
@@ -285,6 +387,7 @@ export const NodeDrawer: React.FC<NodeDrawerProps> = ({
             </button>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

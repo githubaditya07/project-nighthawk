@@ -292,6 +292,22 @@ pub struct FileStagesResponse {
     pub matched: bool,
 }
 
+#[derive(Serialize)]
+pub struct CorruptedShardPreviewResponse {
+    pub node_id: usize,
+    pub shard_id: usize,
+    pub is_corrupt: bool,
+    pub file_path: String,
+    pub size_bytes: usize,
+    pub expected_blake3: String,
+    pub actual_blake3: String,
+    pub clean_text_preview: String,
+    pub corrupted_text_preview: String,
+    pub clean_hex_bytes: Vec<String>,
+    pub corrupted_hex_bytes: Vec<String>,
+    pub diff_indices: Vec<usize>,
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt::init();
@@ -336,6 +352,7 @@ async fn main() {
         .route("/api/nodes/{id}/health", get(handle_node_health))
         .route("/api/nodes/{id}/revive", post(handle_node_revive))
         .route("/api/node/{node_id}/inspect", get(handle_node_inspect))
+        .route("/api/shard/{node_id}/corrupted-preview", get(handle_corrupted_shard_preview))
         .route("/api/chaos/kill", post(handle_chaos_kill))
         .route("/api/chaos/corrupt", post(handle_chaos_corrupt))
         .route("/api/chaos/network", post(handle_chaos_network))
@@ -892,6 +909,99 @@ async fn handle_node_inspect(
         .await
         .map_err(|e| ApiError::new(StatusCode::NOT_FOUND, e.to_string()))?;
     Ok(Json(res))
+}
+
+async fn handle_corrupted_shard_preview(
+    Path(node_id): Path<usize>,
+    State(app): State<AppState>,
+) -> Result<Json<CorruptedShardPreviewResponse>, ApiError> {
+    if node_id == 0 || node_id > TOTAL_NODES {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            format!("Invalid node_id {} (expected 1..={})", node_id, TOTAL_NODES),
+        ));
+    }
+    let shard_id = node_id - 1;
+
+    let (mesh, manifest, original_bytes, cached_clean) = {
+        let state = app.inner.read().await;
+        (
+            state.mesh.clone(),
+            state.manifest.clone(),
+            state.original_bytes.clone(),
+            state.cached_shards.get(shard_id).cloned().flatten(),
+        )
+    };
+
+    let disk_path = mesh.shard_file_path(node_id, shard_id);
+    let disk_bytes = match mesh.read_shard(node_id, shard_id, &NetworkImpairment::default()).await {
+        Ok((bytes, _)) => bytes,
+        Err(_) => tokio::fs::read(&disk_path).await.map_err(|e| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                format!("Shard {} on node {} not found on disk: {}", shard_id, node_id, e),
+            )
+        })?,
+    };
+
+    let clean_bytes: Vec<u8> = if let Some(orig) = original_bytes {
+        if let Ok((shards, _)) = encode_rs84(&orig) {
+            shards.get(shard_id).cloned().unwrap_or_default()
+        } else {
+            cached_clean.unwrap_or_default()
+        }
+    } else {
+        cached_clean.unwrap_or_default()
+    };
+
+    let expected_blake3 = manifest
+        .as_ref()
+        .and_then(|m| m.shards.get(shard_id))
+        .map(|s| s.blake3_hash.clone())
+        .unwrap_or_else(|| hash_bytes(&clean_bytes));
+    let actual_blake3 = hash_bytes(&disk_bytes);
+    let is_corrupt = actual_blake3 != expected_blake3;
+
+    let clean_text_slice = &clean_bytes[..clean_bytes.len().min(512)];
+    let disk_text_slice = &disk_bytes[..disk_bytes.len().min(512)];
+    let clean_text_preview = String::from_utf8_lossy(clean_text_slice).into_owned();
+    let corrupted_text_preview = String::from_utf8_lossy(disk_text_slice).into_owned();
+
+    let hex_len = disk_bytes.len().min(64).max(clean_bytes.len().min(64));
+    let mut clean_hex_bytes = Vec::with_capacity(hex_len);
+    let mut corrupted_hex_bytes = Vec::with_capacity(hex_len);
+    let mut diff_indices = Vec::new();
+
+    for idx in 0..hex_len {
+        let cb = clean_bytes.get(idx).copied();
+        let db = disk_bytes.get(idx).copied();
+        clean_hex_bytes.push(
+            cb.map(|b| format!("{:02X}", b))
+                .unwrap_or_else(|| "--".to_string()),
+        );
+        corrupted_hex_bytes.push(
+            db.map(|b| format!("{:02X}", b))
+                .unwrap_or_else(|| "--".to_string()),
+        );
+        if cb != db {
+            diff_indices.push(idx);
+        }
+    }
+
+    Ok(Json(CorruptedShardPreviewResponse {
+        node_id,
+        shard_id,
+        is_corrupt,
+        file_path: disk_path.to_string_lossy().to_string(),
+        size_bytes: disk_bytes.len(),
+        expected_blake3,
+        actual_blake3,
+        clean_text_preview,
+        corrupted_text_preview,
+        clean_hex_bytes,
+        corrupted_hex_bytes,
+        diff_indices,
+    }))
 }
 
 async fn handle_chaos_corrupt(

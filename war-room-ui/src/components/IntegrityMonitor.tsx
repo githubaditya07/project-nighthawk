@@ -56,7 +56,24 @@ interface IntegrityMonitorProps {
   reconstructionMs: number;
   healingMs: number;
   rejectedShardAlert: string | null;
+  simProgress?: number | null;
+  simLabel?: string | null;
   onDownload?: () => void;
+}
+
+interface CorruptedShardPreview {
+  node_id: number;
+  shard_id: number;
+  is_corrupt: boolean;
+  file_path: string;
+  size_bytes: number;
+  expected_blake3: string;
+  actual_blake3: string;
+  clean_text_preview: string;
+  corrupted_text_preview: string;
+  clean_hex_bytes: string[];
+  corrupted_hex_bytes: string[];
+  diff_indices: number[];
 }
 
 const renderDegradedTextWithMarkers = (text: string) => {
@@ -129,17 +146,21 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
   reconstructionMs,
   healingMs,
   rejectedShardAlert,
+  simProgress = null,
+  simLabel = null,
   onDownload,
 }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewSize, setPreviewSize] = useState<number>(0);
   const [stages, setStages] = useState<FileStagesResponse | null>(null);
+  const [corruptPreview, setCorruptPreview] = useState<CorruptedShardPreview | null>(null);
   const [xrayMode, setXrayMode] = useState<'text' | 'hex'>('text');
 
   useEffect(() => {
     let active = true;
     if (!hasManifest && !originalHash) {
       setStages(null);
+      setCorruptPreview(null);
       return;
     }
 
@@ -147,13 +168,31 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
       try {
         const res = await fetch(`${apiBase}/api/file/stages`);
         if (!res.ok || !active) {
-          if (res.status === 404 && active) setStages(null);
+          if (res.status === 404 && active) {
+            setStages(null);
+            setCorruptPreview(null);
+          }
           return;
         }
         const data: FileStagesResponse = await res.json();
         if (active) {
           setStages(data);
           setXrayMode((prev) => (data.is_text ? prev : 'hex'));
+
+          const corruptRange = data.lost_byte_ranges.find(
+            (r) => r.reason === 'CORRUPT_BLAKE3_MISMATCH'
+          );
+          if (corruptRange) {
+            const cRes = await fetch(
+              `${apiBase}/api/shard/${corruptRange.node_id}/corrupted-preview`
+            );
+            if (cRes.ok && active) {
+              const cData: CorruptedShardPreview = await cRes.json();
+              setCorruptPreview(cData.is_corrupt ? cData : null);
+            }
+          } else if (active) {
+            setCorruptPreview(null);
+          }
         }
       } catch {
         // ignore transient network errors
@@ -259,13 +298,108 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
         </div>
       </div>
 
+      {/* Clamped Operation / Simulation Progress Bar (Snaps to 100%) */}
+      {simProgress !== null && (
+        <div className="bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl p-3 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-mono-tech">
+            <span className="text-[#4D8FB8] font-medium">
+              {simLabel || 'Mesh Operation Progress'}
+            </span>
+            <span
+              className="font-semibold"
+              style={{ color: simProgress >= 100 ? '#7A9E7E' : '#4D8FB8' }}
+            >
+              {Math.min(100, Math.max(0, Math.round(simProgress)))}%
+            </span>
+          </div>
+          <div className="w-full h-2 rounded-full bg-[#E8E4DC] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${Math.min(100, Math.max(0, simProgress))}%`,
+                backgroundColor: simProgress >= 100 ? '#7A9E7E' : '#4D8FB8',
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Corrupted Shard Rejected Alert */}
       {rejectedShardAlert && (
         <div className="bg-[#FAEAEA] border border-[#E8AAAC] rounded-xl p-3 flex items-start gap-2.5 text-xs text-[#B5363A]">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
             <div className="font-semibold">Security Audit: Corrupted Shard Rejected</div>
-            <div className="font-mono-tech text-[11px] mt-0.5 text-[#2D2D2D]">{rejectedShardAlert}</div>
+            <div className="font-mono-tech text-[11px] mt-0.5 text-[#2D2D2D] break-all">{rejectedShardAlert}</div>
+          </div>
+        </div>
+      )}
+
+      {/* CORRUPTED FILE & BYTE DIFF INSPECTOR */}
+      {corruptPreview && (
+        <div className="bg-[#FAEAEA] border border-[#E8AAAC] rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8AAAC] pb-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#B5363A]">
+              <ShieldAlert className="w-4 h-4" />
+              <span>CORRUPTED FILE &amp; BYTE DIFF INSPECTOR</span>
+            </div>
+            <span className="text-[10px] font-mono-tech px-2.5 py-0.5 rounded-full bg-[#FFFFFF] border border-[#E8AAAC] text-[#B5363A]">
+              Node {String(corruptPreview.node_id).padStart(2, '0')} &middot; Shard {corruptPreview.shard_id} &middot; {corruptPreview.diff_indices.length} flipped bytes
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono-tech text-[11px]">
+            <div className="bg-[#FFFFFF] border border-[#B4CDB6] rounded-xl p-3 space-y-1.5 min-w-0">
+              <div className="text-[10px] uppercase font-semibold text-[#7A9E7E]">
+                Clean Original Shard Slice
+              </div>
+              <pre className="h-24 overflow-auto whitespace-pre-wrap break-all text-[#1A1A1A] bg-[#FAF7F2] p-2 rounded border border-[#E8E4DC]">
+                {corruptPreview.clean_text_preview || '(Empty)'}
+              </pre>
+              <div className="text-[10px] text-[#7A9E7E] truncate" title={corruptPreview.expected_blake3}>
+                Expected BLAKE3: {corruptPreview.expected_blake3.slice(0, 20)}&hellip;
+              </div>
+            </div>
+
+            <div className="bg-[#FFFFFF] border border-[#E8AAAC] rounded-xl p-3 space-y-1.5 min-w-0">
+              <div className="text-[10px] uppercase font-semibold text-[#B5363A]">
+                Mutated Disk Bytes (Before Blake3 Reject)
+              </div>
+              <pre className="h-24 overflow-auto whitespace-pre-wrap break-all text-[#B5363A] bg-[#FAF7F2] p-2 rounded border border-[#E8AAAC]">
+                {corruptPreview.corrupted_text_preview || '(Empty)'}
+              </pre>
+              <div className="text-[10px] text-[#B5363A] truncate" title={corruptPreview.actual_blake3}>
+                Disk BLAKE3: {corruptPreview.actual_blake3.slice(0, 20)}&hellip; (MISMATCH)
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#E8AAAC] rounded-xl p-3 space-y-1.5">
+            <div className="text-[10px] font-mono-tech uppercase font-semibold text-[#B5363A]">
+              Side-by-Side 64-Byte Hex Diff (Mutated Bytes in Red)
+            </div>
+            <div className="flex flex-wrap gap-1 font-mono-tech text-[10px]">
+              {corruptPreview.corrupted_hex_bytes.map((hex, idx) => {
+                const flipped = corruptPreview.diff_indices.includes(idx);
+                return (
+                  <span
+                    key={idx}
+                    title={
+                      flipped
+                        ? `Offset ${idx}: Clean ${corruptPreview.clean_hex_bytes[idx]} -> Mutated ${hex}`
+                        : `Offset ${idx}: ${hex}`
+                    }
+                    className={`px-1 py-0.5 rounded ${
+                      flipped
+                        ? 'bg-[#B5363A] text-white font-bold'
+                        : 'bg-[#FAF7F2] text-[#6B6B6B]'
+                    }`}
+                  >
+                    {hex}
+                  </span>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
