@@ -78,6 +78,7 @@ export const App: React.FC = () => {
   const [logs, setLogs] = useState<ChaosLogItem[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [rejectedShardAlert, setRejectedShardAlert] = useState<string | null>(null);
   const [lastRecoveryMs, setLastRecoveryMs] = useState<number>(0);
   const [dropletStats, setDropletStats] = useState<DropletStats | null>(null);
@@ -399,6 +400,7 @@ export const App: React.FC = () => {
       if (res.ok) {
         const uploadedManifest = await res.json();
         setState((prev) => (prev ? { ...prev, manifest: uploadedManifest } : prev));
+        setSelectedFile(null);
         await fetchState();
         setInspectRefreshKey((k) => k + 1);
         finishSimProgress('RS(8,4) Encoding & Distribution Complete');
@@ -1028,21 +1030,48 @@ export const App: React.FC = () => {
                     <div className="flex flex-wrap gap-2">
                       <label className="flex-1 min-w-[140px] cursor-pointer px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] hover:bg-[#FFFFFF] border border-dashed border-[#D4D0CA] hover:border-[#4D8FB8] text-xs font-medium text-[#1A1A1A] transition-all flex items-center justify-center gap-2">
                         <UploadCloud className="w-3.5 h-3.5 text-[#4D8FB8]" />
-                        <span>{isUploading ? 'Encoding...' : 'Choose File / Media'}</span>
+                        <span className="truncate max-w-[160px]">
+                          {selectedFile ? selectedFile.name : 'Choose File / Media'}
+                        </span>
                         <input
                           type="file"
                           className="hidden"
                           disabled={isUploading}
                           onChange={(e) => {
-                            if (e.target.files?.[0]) handleUploadFile(e.target.files[0]);
+                            const f = e.target.files?.[0] || null;
+                            setSelectedFile(f);
+                            e.target.value = '';
                           }}
                         />
                       </label>
                       <button
                         type="button"
+                        disabled={isUploading || !selectedFile}
+                        onClick={() => {
+                          if (selectedFile) handleUploadFile(selectedFile);
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-[#1A1A1A] hover:bg-[#2D2D2D] text-[#FAF7F2] text-xs font-semibold transition-all flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <UploadCloud className="w-3.5 h-3.5" />
+                        <span>{isUploading ? 'Encoding...' : 'Submit & Encode'}</span>
+                      </button>
+                    </div>
+
+                    {selectedFile && (
+                      <div className="text-[11px] font-mono-tech text-[#4D8FB8] bg-[#EAF3F9] border border-[#B8D4E8] rounded-lg px-3 py-1.5 flex items-center justify-between">
+                        <span className="truncate">Ready: {selectedFile.name}</span>
+                        <span className="shrink-0 ml-2">
+                          {(selectedFile.size / 1024).toFixed(1)} KB
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
                         disabled={isUploading}
                         onClick={() => handleGenerateAndUpload(10)}
-                        className="px-3 py-2.5 rounded-xl bg-[#B8D4E8]/35 hover:bg-[#B8D4E8]/60 border border-[#7BAFD4] text-[#4D8FB8] text-xs font-medium transition-all flex items-center gap-1.5 disabled:opacity-50"
+                        className="px-3 py-2 rounded-xl bg-[#B8D4E8]/35 hover:bg-[#B8D4E8]/60 border border-[#7BAFD4] text-[#4D8FB8] text-xs font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
                         <Zap className="w-3.5 h-3.5" /> 10MB Test
                       </button>
@@ -1050,7 +1079,7 @@ export const App: React.FC = () => {
                         type="button"
                         disabled={isUploading}
                         onClick={() => handleGenerateAndUpload(50)}
-                        className="px-3 py-2.5 rounded-xl bg-[#E8C4B4]/35 hover:bg-[#E8C4B4]/60 border border-[#C8907A] text-[#A87060] text-xs font-medium transition-all flex items-center gap-1.5 disabled:opacity-50"
+                        className="px-3 py-2 rounded-xl bg-[#E8C4B4]/35 hover:bg-[#E8C4B4]/60 border border-[#C8907A] text-[#A87060] text-xs font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
                         <Zap className="w-3.5 h-3.5" /> 50MB Stress
                       </button>
