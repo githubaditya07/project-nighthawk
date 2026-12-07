@@ -7,9 +7,9 @@ COPY war-room-ui/ ./
 RUN npm run build
 
 # Stage 2: Build Rust Gateway
-FROM rust:1.83-slim AS rust-builder
+FROM rust:slim-bookworm AS rust-builder
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY shared/ ./shared/
 COPY crates/ ./crates/
