@@ -57,7 +57,7 @@ export function ensureAmbientBed(sfxEnabled: boolean, weatherEnabled: boolean) {
     src.start();
   }
   if (ambientGain) {
-    ambientGain.gain.setTargetAtTime(0.68, ctx.currentTime, 0.35);
+    ambientGain.gain.setTargetAtTime(0.7, ctx.currentTime, 0.35);
   }
 }
 
@@ -66,7 +66,7 @@ export function duckAmbientBed(durationSec = 0.7, weatherEnabled = true) {
   const now = audioCtx.currentTime;
   ambientGain.gain.cancelScheduledValues(now);
   ambientGain.gain.setTargetAtTime(0.18, now, 0.04);
-  ambientGain.gain.setTargetAtTime(0.68, now + durationSec, 0.3);
+  ambientGain.gain.setTargetAtTime(0.7, now + durationSec, 0.3);
 }
 
 export function playTactileClick() {

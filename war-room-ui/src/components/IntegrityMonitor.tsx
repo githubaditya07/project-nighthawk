@@ -5,12 +5,17 @@ import {
   CheckCircle2,
   AlertTriangle,
   RefreshCw,
-  Film,
-  Image as ImageIcon,
-  FileCheck,
   Download,
   Layers,
+  Skull,
+  Sparkles,
+  FileCode2,
+  ImagePlus,
+  Lock,
+  FileCheck2,
+  Cpu,
 } from 'lucide-react';
+import { NodeInfo, VaultFileItem } from '../types';
 
 interface LostByteRange {
   shard_id: number;
@@ -52,162 +57,105 @@ interface FileStagesResponse {
   matched: boolean;
 }
 
-interface IntegrityMonitorProps {
+export interface IntegrityMonitorProps {
   hasManifest?: boolean;
   isDegraded?: boolean;
+  nodes?: NodeInfo[];
+  vaultFiles?: VaultFileItem[];
+  activeFileId?: string | null;
+  token?: string | null;
   originalHash: string | null;
   reconstructedHash: string | null;
   matched: boolean | null;
   canDownload?: boolean;
   filename?: string | null;
+  fileSize?: number;
   apiBase?: string;
   refreshKey?: number;
+  isProcessing?: boolean;
   reconstructionMs: number;
   healingMs: number;
   rejectedShardAlert: string | null;
   simProgress?: number | null;
   simLabel?: string | null;
+  onSelectVaultFile?: (fileId: string) => void;
+  onSeedDemo?: () => void;
+  onSimulateDeadNodes?: (count: number) => void;
+  onSimulateCorrupt?: () => void;
+  onReconstruct?: () => void;
+  onSelfHeal?: () => void;
+  onReset?: () => void;
   onDownload?: () => void;
   onDownloadDegraded?: () => void;
 }
 
-interface CorruptedShardPreview {
-  node_id: number;
-  shard_id: number;
-  is_corrupt: boolean;
-  file_path: string;
-  size_bytes: number;
-  expected_blake3: string;
-  actual_blake3: string;
-  clean_text_preview: string;
-  corrupted_text_preview: string;
-  clean_hex_bytes: string[];
-  corrupted_hex_bytes: string[];
-  diff_indices: number[];
-}
-
-const renderDegradedTextWithMarkers = (text: string) => {
-  const parts = text.split(/(\[██ SHARD D\d+ [^\]]+ ██\])/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('[██ SHARD D')) {
-      const isCorrupt = part.includes('CORRUPTED');
-      return (
-        <span
-          key={idx}
-          className={`inline-block my-0.5 px-1.5 py-0.5 rounded font-semibold ${
-            isCorrupt
-              ? 'bg-[#FBF2E8] text-[#C8853A] border border-[#E8C89A]'
-              : 'bg-[#FAEAEA] text-[#B5363A] border border-[#E8AAAC]'
-          }`}
-        >
-          {part}
-        </span>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
+const isImageFilename = (name?: string | null) => {
+  const lower = (name || '').toLowerCase();
+  return (
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.gif') ||
+    lower.endsWith('.webp') ||
+    lower.endsWith('.bmp') ||
+    lower.endsWith('.svg')
+  );
 };
 
-const renderShardedHex = (hex: string) => {
-  const blocks = hex.split(/\n\n+/);
-  return blocks.map((block, idx) => {
-    const lines = block.split('\n');
-    const header = lines[0] || '';
-    const body = lines.slice(1).join('\n');
-    const isLost = header.includes('· LOST]');
-    const isCorrupt = header.includes('· CORRUPT]');
-    const isTag = header.startsWith('[D');
-
-    if (!isTag) {
-      return (
-        <div key={idx} className="mb-1.5">
-          {block}
-        </div>
-      );
-    }
-
-    return (
-      <div
-        key={idx}
-        className={`mb-2 rounded-md p-1.5 border ${
-          isLost
-            ? 'bg-[#FAEAEA]/80 border-[#E8AAAC] text-[#B5363A]'
-            : isCorrupt
-            ? 'bg-[#FBF2E8]/80 border-[#E8C89A] text-[#C8853A]'
-            : 'bg-[#FFFFFF]/70 border-[#E8E4DC] text-[#1A1A1A]'
-        }`}
-      >
-        <div className="text-[10px] font-semibold mb-0.5">{header}</div>
-        <div className="whitespace-pre-wrap break-all">{body}</div>
-      </div>
-    );
-  });
+const formatBytes = (bytes: number) => {
+  if (!bytes) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
 export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
   hasManifest = false,
-  isDegraded = false,
+  nodes = [],
+  vaultFiles = [],
+  activeFileId = null,
+  token = null,
   originalHash,
   reconstructedHash,
   matched,
-  canDownload = false,
   filename = null,
+  fileSize = 0,
   apiBase = '',
   refreshKey = 0,
-  reconstructionMs,
-  healingMs,
+  isProcessing = false,
   rejectedShardAlert,
   simProgress = null,
   simLabel = null,
+  onSelectVaultFile,
+  onSeedDemo,
+  onSimulateDeadNodes,
+  onSimulateCorrupt,
+  onReconstruct,
+  onSelfHeal,
+  onReset,
   onDownload,
   onDownloadDegraded,
 }) => {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewSize, setPreviewSize] = useState<number>(0);
-  const [degradedPreviewUrl, setDegradedPreviewUrl] = useState<string | null>(null);
-  const [degradedImgError, setDegradedImgError] = useState(false);
   const [stages, setStages] = useState<FileStagesResponse | null>(null);
-  const [corruptPreview, setCorruptPreview] = useState<CorruptedShardPreview | null>(null);
-  const [xrayMode, setXrayMode] = useState<'text' | 'hex'>('text');
+  const [cacheBust, setCacheBust] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    setCacheBust(Date.now());
+  }, [refreshKey, activeFileId, nodes]);
 
   useEffect(() => {
     let active = true;
     if (!hasManifest && !originalHash) {
       setStages(null);
-      setCorruptPreview(null);
       return;
     }
 
     const fetchStages = async () => {
       try {
         const res = await fetch(`${apiBase}/api/file/stages`);
-        if (!res.ok || !active) {
-          if (res.status === 404 && active) {
-            setStages(null);
-            setCorruptPreview(null);
-          }
-          return;
-        }
+        if (!res.ok || !active) return;
         const data: FileStagesResponse = await res.json();
-        if (active) {
-          setStages(data);
-          setXrayMode((prev) => (data.is_text ? prev : 'hex'));
-
-          const corruptRange = data.lost_byte_ranges.find(
-            (r) => r.reason === 'CORRUPT_BLAKE3_MISMATCH'
-          );
-          if (corruptRange) {
-            const cRes = await fetch(
-              `${apiBase}/api/shard/${corruptRange.node_id}/corrupted-preview`
-            );
-            if (cRes.ok && active) {
-              const cData: CorruptedShardPreview = await cRes.json();
-              setCorruptPreview(cData.is_corrupt ? cData : null);
-            }
-          } else if (active) {
-            setCorruptPreview(null);
-          }
-        }
+        if (active) setStages(data);
       } catch {
         // ignore transient network errors
       }
@@ -219,556 +167,538 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
     };
   }, [hasManifest, originalHash, reconstructedHash, matched, refreshKey, apiBase]);
 
-  useEffect(() => {
-    let active = true;
-    let createdUrl: string | null = null;
+  // Resolve target file cleanly: manifest OR fallback to most recent vault file
+  const activeVaultFile =
+    vaultFiles.find((f) => f.file_id === activeFileId) || vaultFiles[0] || null;
+  const resolvedFileId = activeFileId || activeVaultFile?.file_id || null;
+  const resolvedName = filename || activeVaultFile?.filename || stages?.filename || null;
+  const resolvedSize = fileSize || activeVaultFile?.original_size || stages?.original_size || 0;
+  const resolvedHash =
+    originalHash || activeVaultFile?.original_blake3 || stages?.original_blake3 || null;
 
-    if (!canDownload) {
-      setPreviewUrl(null);
-      setPreviewSize(0);
-      return;
-    }
+  const offlineCount = nodes.filter((n) => n.status === 'Offline').length;
+  const corruptCount = nodes.filter((n) => n.status === 'Degraded').length;
+  const validShards = Math.max(0, 12 - offlineCount - corruptCount);
+  const isHealthy = validShards === 12;
+  const isRecoverable = validShards >= 8;
+  const isImage = isImageFilename(resolvedName);
+  const isEncrypted = Boolean(activeVaultFile?.encrypted_client_side);
 
-    const loadPreview = async () => {
-      try {
-        const res = await fetch(`${apiBase}/api/download`);
-        if (!res.ok || !active) return;
-        const blob = await res.blob();
-        if (!active) return;
-        createdUrl = URL.createObjectURL(blob);
-        setPreviewUrl(createdUrl);
-        setPreviewSize(blob.size);
-      } catch (err) {
-        console.error('Failed to load reconstructed media preview:', err);
-      }
-    };
-
-    loadPreview();
-
-    return () => {
-      active = false;
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
-      }
-    };
-  }, [canDownload, reconstructedHash, apiBase]);
-
-  const lowerName = (filename || '').toLowerCase();
-  const isVideo = lowerName.endsWith('.mp4') || lowerName.endsWith('.webm') || lowerName.endsWith('.mov');
-  const isImage =
-    lowerName.endsWith('.png') ||
-    lowerName.endsWith('.jpg') ||
-    lowerName.endsWith('.jpeg') ||
-    lowerName.endsWith('.gif') ||
-    lowerName.endsWith('.webp') ||
-    lowerName.endsWith('.bmp') ||
-    lowerName.endsWith('.svg');
-
-  const showDegradedDownload =
-    Boolean(hasManifest || stages) &&
-    (isDegraded || (stages ? stages.missing_bytes > 0 || stages.lost_byte_ranges.length > 0 : false));
-
-  useEffect(() => {
-    let active = true;
-    let createdUrl: string | null = null;
-
-    if (!isImage || !showDegradedDownload) {
-      setDegradedPreviewUrl(null);
-      setDegradedImgError(false);
-      return;
-    }
-
-    const loadDegradedImage = async () => {
-      try {
-        setDegradedImgError(false);
-        const res = await fetch(`${apiBase}/api/download/degraded`);
-        if (!res.ok || !active) return;
-        const blob = await res.blob();
-        if (!active) return;
-        createdUrl = URL.createObjectURL(blob);
-        setDegradedPreviewUrl(createdUrl);
-      } catch {
-        if (active) setDegradedImgError(true);
-      }
-    };
-
-    loadDegradedImage();
-    return () => {
-      active = false;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
-    };
-  }, [isImage, showDegradedDownload, refreshKey, apiBase]);
+  const tokenQuery = token ? `token=${encodeURIComponent(token)}` : '';
+  const streamUrl = resolvedFileId
+    ? `${apiBase}/api/vault/${resolvedFileId}/stream?${tokenQuery}&t=${cacheBust}`
+    : null;
+  const damagedPreviewUrl = resolvedFileId
+    ? `${apiBase}/api/vault/${resolvedFileId}/damaged-preview?${tokenQuery}&t=${cacheBust}`
+    : null;
+  const certUrl = resolvedFileId
+    ? `${apiBase}/api/vault/${resolvedFileId}/certificate`
+    : null;
 
   return (
-    <div className="editorial-card rounded-2xl p-6 space-y-5 reveal-on-scroll">
-      <div className="flex items-center justify-between border-b border-[#E8E4DC] pb-3">
-        <span className="font-semibold text-sm text-[#1A1A1A] flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-[#4D8FB8]" />
-          Blake3 Cryptographic Reconstruction Audit
-        </span>
-        {matched === true ? (
-          <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-[#EAF2EA] text-[#7A9E7E] border border-[#B4CDB6] flex items-center gap-1">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Bit-Exact Match
-          </span>
-        ) : matched === false ? (
-          <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-[#FAEAEA] text-[#B5363A] border border-[#E8AAAC] flex items-center gap-1">
-            <AlertTriangle className="w-3.5 h-3.5" /> Hash Mismatch
-          </span>
-        ) : (
-          <span className="text-xs font-mono-tech text-[#6B6B6B]">Standby</span>
+    <div className="space-y-4">
+      {/* Header + Target File Selector Dropdown */}
+      <div className="bg-[#FAF8F5] border border-[#E8E4DC] rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-[#4D8FB8]" />
+            <span className="font-semibold text-sm text-[#1A1A1A]">
+              3-Stage RS(8,4) Visual Data X-Ray
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {vaultFiles.length > 0 && onSelectVaultFile && (
+              <select
+                value={resolvedFileId || ''}
+                onChange={(e) => onSelectVaultFile(e.target.value)}
+                disabled={isProcessing}
+                className="text-xs font-mono-tech bg-[#FFFFFF] border border-[#D4D0CA] rounded-xl px-2.5 py-1.5 text-[#1A1A1A] max-w-[200px] truncate focus:outline-none focus:border-[#4D8FB8]"
+              >
+                {vaultFiles.map((f) => (
+                  <option key={f.file_id} value={f.file_id}>
+                    {f.filename} ({formatBytes(f.original_size)})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {certUrl && resolvedFileId && (
+              <a
+                href={certUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] hover:bg-[#F5F0E8] border border-[#D4D0CA] text-[11px] font-medium text-[#1A1A1A] flex items-center gap-1"
+                title="Download Cryptographic Integrity Certificate JSON"
+              >
+                <FileCheck2 className="w-3.5 h-3.5 text-[#7A9E7E]" />
+                <span>Audit Receipt</span>
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* Interactive Node-Loss Simulator Bar */}
+        <div className="bg-[#FFFFFF] border border-[#E8E4DC] rounded-xl p-2.5 space-y-2">
+          <div className="flex items-center justify-between text-[10px] font-mono-tech uppercase tracking-wider text-[#6B6B6B]">
+            <span>Interactive Node-Loss Simulator</span>
+            <span
+              className="font-semibold"
+              style={{
+                color: isHealthy ? '#7A9E7E' : isRecoverable ? '#C8853A' : '#B5363A',
+              }}
+            >
+              {validShards}/12 Shards Online ({offlineCount} Dead &bull; {corruptCount} Bit-Rot)
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={isProcessing || !resolvedFileId}
+              onClick={() => onSimulateDeadNodes?.(2)}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#F5E4CF] border border-[#E8C89A] text-[#C8853A] text-[11px] font-medium flex items-center gap-1 disabled:opacity-45"
+            >
+              <Skull className="w-3 h-3" /> Simulate 2 Dead Nodes
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing || !resolvedFileId}
+              onClick={() => onSimulateDeadNodes?.(4)}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FBF2E8] hover:bg-[#F5E4CF] border border-[#E8C89A] text-[#B86A20] text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+            >
+              <Skull className="w-3 h-3" /> Simulate 4 Dead (Max Limit)
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing || !resolvedFileId}
+              onClick={() => onSimulateCorrupt?.()}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FAEAEA] hover:bg-[#F5D8D8] border border-[#E8AAAC] text-[#B5363A] text-[11px] font-medium flex items-center gap-1 disabled:opacity-45"
+            >
+              <ShieldAlert className="w-3 h-3" /> Simulate Disk Bit-Rot
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing || !resolvedFileId}
+              onClick={() => onSimulateDeadNodes?.(5)}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FAEAEA] hover:bg-[#F5D8D8] border border-[#B5363A]/50 text-[#B5363A] text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+            >
+              <Lock className="w-3 h-3" /> Simulate 5 Dead (Lockout)
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing || !resolvedFileId || !isRecoverable}
+              onClick={() => onReconstruct?.()}
+              className="px-2.5 py-1.5 rounded-lg bg-[#4D8FB8] hover:bg-[#3F7CA3] text-white text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+            >
+              <Cpu className="w-3 h-3" /> Reconstruct RS(8,4)
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing || !resolvedFileId || !isRecoverable}
+              onClick={() => onSelfHeal?.()}
+              className="px-2.5 py-1.5 rounded-lg bg-[#EAF2EA] hover:bg-[#DCEAD8] border border-[#B4CDB6] text-[#7A9E7E] text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+            >
+              <Sparkles className="w-3 h-3" /> RS(8,4) Self-Heal All
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => onReset?.()}
+              className="px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#FFFFFF] border border-[#D4D0CA] text-[#1A1A1A] text-[11px] font-medium flex items-center gap-1 disabled:opacity-45"
+            >
+              <RefreshCw className="w-3 h-3" /> Reset
+            </button>
+          </div>
+        </div>
+
+        {/* Clamped Operation Progress Bar */}
+        {simProgress !== null && (
+          <div className="bg-[#FFFFFF] border border-[#E8E4DC] rounded-xl p-2.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-mono-tech">
+              <span className="text-[#4D8FB8] font-medium">
+                {simLabel || 'Mesh Operation Progress'}
+              </span>
+              <span
+                className="font-semibold"
+                style={{ color: simProgress >= 100 ? '#7A9E7E' : '#4D8FB8' }}
+              >
+                {Math.min(100, Math.max(0, Math.round(simProgress)))}%
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#E8E4DC] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, Math.max(0, simProgress))}%`,
+                  backgroundColor: simProgress >= 100 ? '#7A9E7E' : '#4D8FB8',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {rejectedShardAlert && (
+          <div className="bg-[#FAEAEA] border border-[#E8AAAC] rounded-xl p-2.5 flex items-start gap-2 text-xs text-[#B5363A]">
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="font-mono-tech text-[11px] break-all">{rejectedShardAlert}</div>
+          </div>
         )}
       </div>
 
-      {/* Stage 1 & Stage 2 Timing Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div className="bg-[#FAF7F2] p-3 rounded-xl border border-[#E8E4DC]">
-          <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#4D8FB8] mb-1">
-            Stage 1 &middot; Reconstruction
+      {/* Empty Vault Prompt (Never blank!) */}
+      {!resolvedFileId ? (
+        <div className="bg-[#FAF8F5] border border-dashed border-[#D4D0CA] rounded-2xl p-8 text-center space-y-3">
+          <ImagePlus className="w-8 h-8 text-[#4D8FB8] mx-auto" />
+          <div className="space-y-1">
+            <div className="text-sm font-semibold text-[#1A1A1A]">
+              No Vault File Loaded Yet
+            </div>
+            <p className="text-xs text-[#6B6B6B]">
+              Load a sample 6-photo album or upload a photo in Vault to inspect live RS(8,4) 3-Stage X-Ray recovery.
+            </p>
           </div>
-          {reconstructionMs > 0 ? (
-            <span className="text-[#7A9E7E] font-medium flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Complete in {reconstructionMs} ms
-            </span>
-          ) : (
-            <span className="text-[#6B6B6B] italic">Awaiting trigger</span>
-          )}
-        </div>
-
-        <div className="bg-[#FAF7F2] p-3 rounded-xl border border-[#E8E4DC]">
-          <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#A87060] mb-1">
-            Stage 2 &middot; Self-Healing
-          </div>
-          {healingMs > 0 ? (
-            <span className="text-[#7A9E7E] font-medium flex items-center gap-1.5">
-              <RefreshCw className="w-3.5 h-3.5" /> 12/12 Restored in {healingMs} ms
-            </span>
-          ) : (
-            <span className="text-[#6B6B6B] italic">Awaiting trigger</span>
-          )}
-        </div>
-      </div>
-
-      {/* Clamped Operation / Simulation Progress Bar (Snaps to 100%) */}
-      {simProgress !== null && (
-        <div className="bg-[#FAF7F2] border border-[#E8E4DC] rounded-xl p-3 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono-tech">
-            <span className="text-[#4D8FB8] font-medium">
-              {simLabel || 'Mesh Operation Progress'}
-            </span>
-            <span
-              className="font-semibold"
-              style={{ color: simProgress >= 100 ? '#7A9E7E' : '#4D8FB8' }}
+          {onSeedDemo && (
+            <button
+              type="button"
+              onClick={onSeedDemo}
+              disabled={isProcessing}
+              className="px-4 py-2 rounded-xl bg-[#4D8FB8] hover:bg-[#3F7CA3] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all"
             >
-              {Math.min(100, Math.max(0, Math.round(simProgress)))}%
-            </span>
-          </div>
-          <div className="w-full h-2 rounded-full bg-[#E8E4DC] overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{
-                width: `${Math.min(100, Math.max(0, simProgress))}%`,
-                backgroundColor: simProgress >= 100 ? '#7A9E7E' : '#4D8FB8',
-              }}
-            />
-          </div>
+              <ImagePlus className="w-4 h-4" /> Load Sample Photo Album
+            </button>
+          )}
         </div>
-      )}
-
-      {/* Corrupted Shard Rejected Alert */}
-      {rejectedShardAlert && (
-        <div className="bg-[#FAEAEA] border border-[#E8AAAC] rounded-xl p-3 flex items-start gap-2.5 text-xs text-[#B5363A]">
-          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-          <div>
-            <div className="font-semibold">Security Audit: Corrupted Shard Rejected</div>
-            <div className="font-mono-tech text-[11px] mt-0.5 text-[#2D2D2D] break-all">{rejectedShardAlert}</div>
-          </div>
-        </div>
-      )}
-
-      {/* CORRUPTED FILE & BYTE DIFF INSPECTOR */}
-      {corruptPreview && (
-        <div className="bg-[#FAEAEA] border border-[#E8AAAC] rounded-2xl p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8AAAC] pb-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#B5363A]">
-              <ShieldAlert className="w-4 h-4" />
-              <span>CORRUPTED FILE &amp; BYTE DIFF INSPECTOR</span>
-            </div>
-            <span className="text-[10px] font-mono-tech px-2.5 py-0.5 rounded-full bg-[#FFFFFF] border border-[#E8AAAC] text-[#B5363A]">
-              Node {String(corruptPreview.node_id).padStart(2, '0')} &middot; Shard {corruptPreview.shard_id} &middot; {corruptPreview.diff_indices.length} flipped bytes
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono-tech text-[11px]">
-            <div className="bg-[#FFFFFF] border border-[#B4CDB6] rounded-xl p-3 space-y-1.5 min-w-0">
-              <div className="text-[10px] uppercase font-semibold text-[#7A9E7E]">
-                Clean Original Shard Slice
+      ) : (
+        /* 3 Crisp Vertical Comparison Cards */
+        <div className="space-y-3">
+          {/* STAGE 1 — ORIGINAL INPUT (12/12 SHARDS) */}
+          <div className="bg-[#FFFFFF] border border-[#B4CDB6] rounded-2xl p-4 space-y-3 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E4DC] pb-2">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-[#EAF2EA] text-[#7A9E7E] text-[11px] font-bold flex items-center justify-center">
+                  1
+                </span>
+                <span className="text-xs font-semibold text-[#1A1A1A]">
+                  Stage 1 &mdash; Original Input ({resolvedName})
+                </span>
               </div>
-              <pre className="h-24 overflow-auto whitespace-pre-wrap break-all text-[#1A1A1A] bg-[#FAF7F2] p-2 rounded border border-[#E8E4DC]">
-                {corruptPreview.clean_text_preview || '(Empty)'}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#F5F0E8] border border-[#E8E4DC] text-[#6B6B6B]">
+                  {formatBytes(resolvedSize)} &bull; 1.50x RS(8,4)
+                </span>
+                <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#EAF2EA] border border-[#B4CDB6] text-[#7A9E7E] font-semibold">
+                  12/12 Encoded
+                </span>
+              </div>
+            </div>
+
+            {isImage && !isEncrypted && streamUrl ? (
+              <div className="rounded-xl overflow-hidden border border-[#E8E4DC] bg-[#FAF8F5] flex items-center justify-center">
+                <img
+                  src={streamUrl}
+                  alt={`Original ${resolvedName}`}
+                  className="w-full max-h-44 object-contain"
+                />
+              </div>
+            ) : (
+              <pre className="max-h-32 overflow-auto rounded-xl bg-[#FAF8F5] border border-[#E8E4DC] p-2.5 text-[11px] font-mono-tech text-[#1A1A1A] whitespace-pre-wrap break-all">
+                {stages?.original_text_preview ||
+                  stages?.original_hex_preview ||
+                  (isEncrypted
+                    ? 'Client-Side AES-256-GCM Encrypted Ciphertext (Zero-Knowledge Sharded)'
+                    : `${resolvedName} (${formatBytes(resolvedSize)}) encoded into 12 RS(8,4) shards.`)}
               </pre>
-              <div className="text-[10px] text-[#7A9E7E] truncate" title={corruptPreview.expected_blake3}>
-                Expected BLAKE3: {corruptPreview.expected_blake3.slice(0, 20)}&hellip;
-              </div>
-            </div>
+            )}
 
-            <div className="bg-[#FFFFFF] border border-[#E8AAAC] rounded-xl p-3 space-y-1.5 min-w-0">
-              <div className="text-[10px] uppercase font-semibold text-[#B5363A]">
-                Mutated Disk Bytes (Before Blake3 Reject)
-              </div>
-              <pre className="h-24 overflow-auto whitespace-pre-wrap break-all text-[#B5363A] bg-[#FAF7F2] p-2 rounded border border-[#E8AAAC]">
-                {corruptPreview.corrupted_text_preview || '(Empty)'}
-              </pre>
-              <div className="text-[10px] text-[#B5363A] truncate" title={corruptPreview.actual_blake3}>
-                Disk BLAKE3: {corruptPreview.actual_blake3.slice(0, 20)}&hellip; (MISMATCH)
-              </div>
+            <div className="flex items-center justify-between text-[10px] font-mono-tech text-[#6B6B6B]">
+              <span className="truncate" title={resolvedHash || ''}>
+                original_blake3:{' '}
+                <strong className="text-[#7A9E7E]">
+                  {resolvedHash ? `${resolvedHash.slice(0, 28)}…` : 'Computed'}
+                </strong>
+              </span>
+              <span className="shrink-0">D0–D7 + P0–P3</span>
             </div>
           </div>
 
-          <div className="bg-[#FFFFFF] border border-[#E8AAAC] rounded-xl p-3 space-y-1.5">
-            <div className="text-[10px] font-mono-tech uppercase font-semibold text-[#B5363A]">
-              Side-by-Side 64-Byte Hex Diff (Mutated Bytes in Red)
+          {/* STAGE 2 — WITHOUT REED-SOLOMON (RAW DISK READ AFTER NODE LOSS) */}
+          <div
+            className="bg-[#FFFFFF] rounded-2xl p-4 space-y-3 shadow-sm border"
+            style={{ borderColor: isHealthy ? '#E8E4DC' : '#E8AAAC' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E4DC] pb-2">
+              <div className="flex items-center gap-2">
+                <span
+                  className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center"
+                  style={{
+                    backgroundColor: isHealthy ? '#F5F0E8' : '#FAEAEA',
+                    color: isHealthy ? '#6B6B6B' : '#B5363A',
+                  }}
+                >
+                  2
+                </span>
+                <span className="text-xs font-semibold text-[#1A1A1A]">
+                  Stage 2 &mdash; Without Reed-Solomon (Raw Disk Read)
+                </span>
+              </div>
+
+              {isHealthy ? (
+                <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#EAF2EA] border border-[#B4CDB6] text-[#7A9E7E] font-semibold">
+                  0 Offline &bull; 0 Bit-Rot
+                </span>
+              ) : (
+                <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#FAEAEA] border border-[#E8AAAC] text-[#B5363A] font-semibold animate-pulse">
+                  BLAKE3 MISMATCH &mdash; {offlineCount} Offline &bull; {corruptCount} Bit-Rotted
+                </span>
+              )}
             </div>
-            <div className="flex flex-wrap gap-1 font-mono-tech text-[10px]">
-              {corruptPreview.corrupted_hex_bytes.map((hex, idx) => {
-                const flipped = corruptPreview.diff_indices.includes(idx);
+
+            {/* Visual D0..D7 Data Shard Status Bar */}
+            <div className="grid grid-cols-8 gap-1">
+              {Array.from({ length: 8 }).map((_, idx) => {
+                const n = nodes[idx];
+                const st = n?.status || 'Online';
+                const cls =
+                  st === 'Offline'
+                    ? 'bg-[#1A1A1A] text-[#E8AAAC] border-[#B5363A]'
+                    : st === 'Degraded'
+                    ? 'bg-[#FAEAEA] text-[#B5363A] border-[#E8AAAC]'
+                    : 'bg-[#EAF2EA] text-[#7A9E7E] border-[#B4CDB6]';
                 return (
-                  <span
+                  <div
                     key={idx}
-                    title={
-                      flipped
-                        ? `Offset ${idx}: Clean ${corruptPreview.clean_hex_bytes[idx]} -> Mutated ${hex}`
-                        : `Offset ${idx}: ${hex}`
-                    }
-                    className={`px-1 py-0.5 rounded ${
-                      flipped
-                        ? 'bg-[#B5363A] text-white font-bold'
-                        : 'bg-[#FAF7F2] text-[#6B6B6B]'
-                    }`}
+                    className={`border rounded-md py-1 text-center text-[10px] font-mono-tech font-semibold ${cls}`}
+                    title={`Data Shard D${idx}: ${st}`}
                   >
-                    {hex}
-                  </span>
+                    D{idx}
+                  </div>
                 );
               })}
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* LIVE DATA X-RAY: BEFORE -> CHAOS -> RESTORED */}
-      {stages && (
-        <div className="bg-[#FAF7F2] border border-[#E8E4DC] rounded-2xl p-4 space-y-3">
-          {!stages.is_recoverable && (
-            <div className="bg-[#FAEAEA] border-2 border-[#B5363A] rounded-xl p-3 flex items-center gap-2.5 text-xs font-mono-tech font-bold text-[#B5363A]">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>
-                CRITICAL: RECONSTRUCTION NOT POSSIBLE ({stages.valid_shards}/12 VALID SHARDS &mdash; BELOW k=8 THRESHOLD)
-              </span>
-            </div>
-          )}
-
-          {stages.is_recoverable && stages.surviving_data_shards === 8 && stages.surviving_parity_shards < 4 && (
-            <div className="bg-[#FBF2E8] border border-[#E8C89A] rounded-xl p-2.5 text-[11px] font-mono-tech text-[#C8853A]">
-              {stages.status_banner} (Raw Data Loss: {stages.raw_data_loss_pct.toFixed(1)}%)
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E4DC] pb-2.5">
-            <div>
-              <div className="text-xs font-semibold text-[#1A1A1A] flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-[#4D8FB8]" />
-                LIVE DATA X-RAY: BEFORE &rarr; CHAOS &rarr; RESTORED
+            {isHealthy ? (
+              <div className="rounded-xl bg-[#FAF8F5] border border-dashed border-[#D4D0CA] p-4 text-center text-xs text-[#6B6B6B]">
+                All 12 shards healthy &mdash; click{' '}
+                <strong className="text-[#B86A20]">Simulate 4 Dead (Max Limit)</strong> or{' '}
+                <strong className="text-[#B5363A]">Simulate Disk Bit-Rot</strong> above to see raw
+                data loss without RS(8,4).
               </div>
-              <div className="text-[11px] text-[#6B6B6B] font-mono-tech">
-                {stages.filename} &middot; {stages.original_size.toLocaleString()} bytes &middot; Valid Shards: {stages.valid_shards}/12 &middot; Raw Data Loss: {stages.raw_data_loss_pct.toFixed(1)}% &middot; Parity Remaining: {stages.surviving_parity_shards}/4
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 bg-[#F5F0E8] p-1 rounded-lg border border-[#E8E4DC] text-[11px] font-mono-tech">
-              <button
-                type="button"
-                onClick={() => setXrayMode('text')}
-                className={`px-2.5 py-1 rounded-md transition-all ${
-                  xrayMode === 'text'
-                    ? 'bg-[#1A1A1A] text-[#FAF7F2]'
-                    : 'text-[#6B6B6B] hover:text-[#1A1A1A]'
-                }`}
-              >
-                Text View
-              </button>
-              <button
-                type="button"
-                onClick={() => setXrayMode('hex')}
-                className={`px-2.5 py-1 rounded-md transition-all ${
-                  xrayMode === 'hex'
-                    ? 'bg-[#1A1A1A] text-[#FAF7F2]'
-                    : 'text-[#6B6B6B] hover:text-[#1A1A1A]'
-                }`}
-              >
-                Hex Bytes
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-            {/* Column 1: ORIGINAL PAYLOAD */}
-            <div className="bg-[#FFFFFF] border border-[#B4CDB6] rounded-xl p-3 flex flex-col justify-between space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono-tech uppercase tracking-wider font-semibold text-[#7A9E7E]">
-                  1. Original Payload
-                </span>
-                <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#EAF2EA] text-[#7A9E7E] border border-[#B4CDB6]">
-                  100% Intact
-                </span>
-              </div>
-
-              <div className="h-40 overflow-auto rounded-lg bg-[#F5F0E8] border border-[#E8E4DC] p-2.5 text-[11px] font-mono-tech text-[#1A1A1A] whitespace-pre-wrap break-all leading-relaxed">
-                {xrayMode === 'text'
-                  ? stages.original_text_preview || '(Empty preview)'
-                  : renderShardedHex(stages.original_hex_preview || '(Empty hex)')}
-              </div>
-
-              <div className="text-[10px] font-mono-tech text-[#6B6B6B] truncate" title={stages.original_blake3}>
-                BLAKE3: <span className="text-[#7A9E7E] font-semibold">{stages.original_blake3.slice(0, 16)}&hellip;</span>
-              </div>
-            </div>
-
-            {/* Column 2: DEGRADED MESH STATE (WITHOUT PARITY) */}
-            <div
-              className="bg-[#FFFFFF] rounded-xl p-3 flex flex-col justify-between space-y-2 border"
-              style={{
-                borderColor: stages.missing_bytes > 0 ? '#E8AAAC' : '#E8E4DC',
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className="text-[10px] font-mono-tech uppercase tracking-wider font-semibold"
-                  style={{ color: stages.missing_bytes > 0 ? '#B5363A' : '#4D8FB8' }}
-                >
-                  2. Degraded Mesh (No Parity)
-                </span>
-                {stages.degraded_hash_matched ? (
-                  <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#EAF2EA] text-[#7A9E7E] border border-[#B4CDB6]">
-                    0% Lost
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#FAEAEA] text-[#B5363A] border border-[#E8AAAC]">
-                    HASH MISMATCH &middot; {stages.missing_pct.toFixed(1)}% LOST
-                  </span>
-                )}
-              </div>
-
-              <div className="h-40 overflow-auto rounded-lg bg-[#F5F0E8] border border-[#E8E4DC] p-2.5 text-[11px] font-mono-tech text-[#1A1A1A] whitespace-pre-wrap break-all leading-relaxed">
-                {xrayMode === 'text'
-                  ? renderDegradedTextWithMarkers(stages.degraded_text_preview)
-                  : renderShardedHex(stages.degraded_hex_preview)}
-              </div>
-
-              {isImage && showDegradedDownload && (
-                <div className="rounded-lg border border-[#E8AAAC] bg-[#FAEAEA]/50 p-2 space-y-1">
-                  <div className="text-[9px] font-mono-tech uppercase text-[#B5363A] font-semibold">
-                    Damaged Image Render (No Parity)
-                  </div>
-                  {degradedPreviewUrl && !degradedImgError ? (
+            ) : (
+              <div className="space-y-2.5">
+                {damagedPreviewUrl && (
+                  <div className="rounded-xl overflow-hidden border border-[#E8AAAC] bg-[#1A1A1A] relative">
                     <img
-                      src={degradedPreviewUrl}
-                      alt="Degraded damaged preview"
-                      onError={() => setDegradedImgError(true)}
-                      className="w-full max-h-24 object-contain rounded bg-[#1A1A1A]/5"
+                      src={damagedPreviewUrl}
+                      alt="Raw unhealed disk render showing missing and bit-rotted shard bands"
+                      className="w-full max-h-44 object-contain"
                     />
-                  ) : (
-                    <div className="text-[10px] font-mono-tech text-[#B5363A] py-2 text-center">
-                      Image bitstream truncated/corrupted — browser decoder rejected damaged chunks (download to inspect).
+                    <div className="px-2.5 py-1 bg-[#1A1A1A]/90 text-[10px] font-mono-tech text-[#FAF8F5] flex items-center justify-between">
+                      <span>Raw Disk Bands D0–D7 (Black = Dead Node, Glitch = Bit-Rot)</span>
+                      <span className="text-[#E8AAAC]">NO PARITY USED</span>
                     </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono-tech">
-                <span className="text-[#6B6B6B]">
-                  D:{stages.surviving_data_shards}/8 &middot; P:{stages.surviving_parity_shards}/4
-                </span>
-                <span
-                  className="truncate"
-                  style={{ color: stages.degraded_hash_matched ? '#7A9E7E' : '#B5363A' }}
-                  title={stages.degraded_blake3}
-                >
-                  {stages.degraded_blake3.slice(0, 14)}&hellip;
-                </span>
-              </div>
-
-              {showDegradedDownload && (
-                <button
-                  type="button"
-                  onClick={
-                    onDownloadDegraded ||
-                    (() => window.open(`${apiBase}/api/download/degraded`, '_blank'))
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#C8853A] to-[#B5363A] hover:opacity-95 text-white font-sans text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all"
-                >
-                  <Download className="w-3.5 h-3.5" /> DOWNLOAD INCOMPLETE / DAMAGED FILE
-                </button>
-              )}
-            </div>
-
-            {/* Column 3: RS(8,4) RESTORED OUTPUT */}
-            <div
-              className="bg-[#FFFFFF] rounded-xl p-3 flex flex-col justify-between space-y-2 border"
-              style={{
-                borderColor: stages.reconstructed_available
-                  ? stages.matched
-                    ? '#B4CDB6'
-                    : '#E8AAAC'
-                  : '#E8E4DC',
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-mono-tech uppercase tracking-wider font-semibold text-[#4D8FB8]">
-                  3. RS(8,4) Restored Output
-                </span>
-                {stages.reconstructed_available ? (
-                  stages.matched ? (
-                    <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#EAF2EA] text-[#7A9E7E] border border-[#B4CDB6]">
-                      INTEGRITY VERIFIED
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#FAEAEA] text-[#B5363A] border border-[#E8AAAC]">
-                      MISMATCH
-                    </span>
-                  )
-                ) : (
-                  <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#F5F0E8] text-[#6B6B6B] border border-[#E8E4DC]">
-                    Awaiting Reconstruct
-                  </span>
+                  </div>
                 )}
-              </div>
 
-              <div className="h-40 overflow-auto rounded-lg bg-[#F5F0E8] border border-[#E8E4DC] p-2.5 text-[11px] font-mono-tech text-[#1A1A1A] whitespace-pre-wrap break-all leading-relaxed">
-                {stages.reconstructed_available
-                  ? xrayMode === 'text'
-                    ? stages.reconstructed_text_preview || '(Empty)'
-                    : renderShardedHex(stages.reconstructed_hex_preview || '(Empty)')
-                  : 'Click "Reconstruct File" to recover missing bytes using GF(2^8) parity shards and verify Blake3 hash.'}
-              </div>
+                {stages && stages.degraded_text_preview && !isImage && (
+                  <pre className="max-h-28 overflow-auto rounded-xl bg-[#FAF8F5] border border-[#E8AAAC] p-2.5 text-[11px] font-mono-tech text-[#B5363A] whitespace-pre-wrap break-all">
+                    {stages.degraded_text_preview}
+                  </pre>
+                )}
 
-              <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tech">
-                <span className="text-[#6B6B6B] truncate" title={stages.reconstructed_blake3 || ''}>
-                  {stages.reconstructed_blake3
-                    ? `BLAKE3: ${stages.reconstructed_blake3.slice(0, 14)}…`
-                    : 'BLAKE3: —'}
-                </span>
-                {canDownload && onDownload && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono-tech text-[#B5363A]">
+                    Raw Data Integrity Compromised
+                  </span>
                   <button
                     type="button"
-                    onClick={onDownload}
-                    className="px-2 py-1 rounded-md bg-[#7A9E7E] hover:bg-[#6A8E6E] text-white font-sans font-medium flex items-center gap-1 shrink-0 transition-all"
+                    onClick={
+                      onDownloadDegraded ||
+                      (() => window.open(`${apiBase}/api/download/degraded`, '_blank'))
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-[#B5363A] hover:bg-[#992B2E] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-all"
                   >
-                    <Download className="w-3 h-3" /> DOWNLOAD FULLY RESTORED FILE
+                    <Download className="w-3.5 h-3.5" /> Download Broken File
                   </button>
-                )}
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Side-by-Side Blake3 Digests */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono-tech">
-        <div className="bg-[#F5F0E8] border border-[#E8E4DC] rounded-xl p-3">
-          <div className="text-[10px] text-[#6B6B6B] uppercase mb-1">Original Blake3 Digest</div>
-          <div className="text-[#1A1A1A] break-all text-[11px]">
-            {originalHash || '— Pending file ingestion —'}
-          </div>
-        </div>
-        <div
-          className="rounded-xl p-3 border node-pill"
-          style={{
-            backgroundColor:
-              matched === true ? '#EAF2EA' : matched === false ? '#FAEAEA' : '#F5F0E8',
-            borderColor:
-              matched === true ? '#B4CDB6' : matched === false ? '#E8AAAC' : '#E8E4DC',
-          }}
-        >
-          <div className="text-[10px] text-[#6B6B6B] uppercase mb-1">Reconstructed Blake3 Digest</div>
-          <div
-            className="break-all text-[11px]"
-            style={{
-              color:
-                matched === true ? '#7A9E7E' : matched === false ? '#B5363A' : '#6B6B6B',
-              fontWeight: matched !== null ? 600 : 400,
-            }}
-          >
-            {reconstructedHash || '— Pending reconstruction —'}
-          </div>
-        </div>
-      </div>
-
-      {/* Integrity Verified Banner & Live Reconstructed Media Preview */}
-      {matched === true && (
-        <div className="bg-[#EAF2EA] border border-[#B4CDB6] rounded-xl p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[#7A9E7E] font-semibold text-sm">
-              <CheckCircle2 className="w-5 h-5" />
-              <span>INTEGRITY VERIFIED &mdash; BIT-EXACT MATCH</span>
-            </div>
-            <span className="text-[11px] font-mono-tech text-[#2D2D2D]">
-              GF(2⁸) matrix recovery succeeded
-            </span>
+            )}
           </div>
 
-          {/* Live Blob Media Preview */}
-          {canDownload && previewUrl && (isVideo || isImage) && (
-            <div className="pt-2 border-t border-[#B4CDB6]/60 space-y-2">
-              <div className="flex items-center justify-between text-xs text-[#2D2D2D]">
-                <span className="font-medium flex items-center gap-1.5">
-                  {isVideo ? (
-                    <Film className="w-3.5 h-3.5 text-[#4D8FB8]" />
+          {/* STAGE 3 — FINAL OUTPUT (NIGHTHAWK RS(8,4) RECONSTRUCTED) */}
+          {(() => {
+            const hasReconstructed =
+              matched === true || Boolean(stages?.reconstructed_available && stages?.matched);
+            const showRestoredOutput = isRecoverable && hasReconstructed;
+            const awaitingManualReconstruct = isRecoverable && !hasReconstructed;
+
+            return (
+              <div
+                className="bg-[#FFFFFF] rounded-2xl p-4 space-y-3 shadow-sm border"
+                style={{
+                  borderColor: !isRecoverable
+                    ? '#B5363A'
+                    : awaitingManualReconstruct
+                    ? '#E8C89A'
+                    : '#B4CDB6',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E4DC] pb-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center"
+                      style={{
+                        backgroundColor: !isRecoverable
+                          ? '#FAEAEA'
+                          : awaitingManualReconstruct
+                          ? '#FBF2E8'
+                          : '#EAF2EA',
+                        color: !isRecoverable
+                          ? '#B5363A'
+                          : awaitingManualReconstruct
+                          ? '#C8853A'
+                          : '#7A9E7E',
+                      }}
+                    >
+                      3
+                    </span>
+                    <span className="text-xs font-semibold text-[#1A1A1A]">
+                      Stage 3 &mdash; Final Output (NightHawk RS(8,4) Healed)
+                    </span>
+                  </div>
+
+                  {!isRecoverable ? (
+                    <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#FAEAEA] border border-[#B5363A] text-[#B5363A] font-bold flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3" />
+                      MATHEMATICAL LOCKOUT ({validShards}/12 &lt; 8)
+                    </span>
+                  ) : awaitingManualReconstruct ? (
+                    <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#FBF2E8] border border-[#E8C89A] text-[#C8853A] font-semibold">
+                      {isHealthy
+                        ? 'STANDBY — AWAITING CHAOS / RECONSTRUCT'
+                        : `AWAITING MANUAL RECONSTRUCT (${validShards}/12 Valid)`}
+                    </span>
                   ) : (
-                    <ImageIcon className="w-3.5 h-3.5 text-[#4D8FB8]" />
+                    <span className="text-[10px] font-mono-tech px-2 py-0.5 rounded-full bg-[#EAF2EA] border border-[#B4CDB6] text-[#7A9E7E] font-semibold flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" />
+                      {isHealthy
+                        ? '12/12 MESH HEALTHY'
+                        : `BLAKE3 BIT-EXACT MATCH (Recovered from ${validShards}/12 shards)`}
+                    </span>
                   )}
-                  Live Recovered Media Preview ({filename})
-                </span>
-                <span className="font-mono-tech text-[11px] text-[#6B6B6B]">
-                  {(previewSize / (1024 * 1024)).toFixed(2)} MB
-                </span>
+                </div>
+
+                {!isRecoverable ? (
+                  <div className="bg-[#FAEAEA] border-2 border-[#B5363A] rounded-xl p-4 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#B5363A]">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>MATHEMATICAL LOCKOUT (&lt; 8/12 Shards)</span>
+                    </div>
+                    <p className="text-xs text-[#2D2D2D] leading-relaxed">
+                      Only <strong>{validShards}/12</strong> verified shards remain online. Reed-Solomon{' '}
+                      <code className="font-mono-tech bg-[#FFFFFF] px-1 rounded">RS(8,4)</code> requires at least{' '}
+                      <strong>k = 8</strong> surviving shards to solve the{' '}
+                      <code className="font-mono-tech bg-[#FFFFFF] px-1 rounded">GF(2^8)</code> Vandermonde matrix.
+                      Reconstruction is intentionally locked (HTTP 409) instead of serving silently corrupted data.
+                    </p>
+                  </div>
+                ) : awaitingManualReconstruct ? (
+                  <div className="bg-[#FAF8F5] border border-dashed border-[#E8C89A] rounded-xl p-4 space-y-3 text-center">
+                    <div className="text-xs font-semibold text-[#1A1A1A]">
+                      {isHealthy
+                        ? '12/12 Shards Encoded — Waiting for Your Action'
+                        : `Paused for Your Manual Action (${validShards}/12 Surviving Shards)`}
+                    </div>
+                    <p className="text-[11px] text-[#6B6B6B] max-w-md mx-auto">
+                      {isHealthy
+                        ? 'Simulate dead nodes or bit-rot above first, or click Reconstruct RS(8,4) below when ready. Nothing reconstructs or self-heals automatically.'
+                        : (
+                          <>
+                            Stage 2 above shows the raw damage without parity. Click{' '}
+                            <strong className="text-[#4D8FB8]">Reconstruct RS(8,4)</strong> to verify Blake3 and recover the file, then click{' '}
+                            <strong className="text-[#7A9E7E]">RS(8,4) Self-Heal All</strong> to regenerate missing shards back to 12/12.
+                          </>
+                        )}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {onReconstruct && (
+                        <button
+                          type="button"
+                          disabled={isProcessing}
+                          onClick={onReconstruct}
+                          className="px-3.5 py-2 rounded-xl bg-[#4D8FB8] hover:bg-[#3F7CA3] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all disabled:opacity-45"
+                        >
+                          <Cpu className="w-3.5 h-3.5" /> Step 1: Reconstruct RS(8,4)
+                        </button>
+                      )}
+                      {onSelfHeal && !isHealthy && (
+                        <button
+                          type="button"
+                          disabled={isProcessing}
+                          onClick={onSelfHeal}
+                          className="px-3.5 py-2 rounded-xl bg-[#EAF2EA] hover:bg-[#DCEAD8] border border-[#B4CDB6] text-[#7A9E7E] text-xs font-semibold inline-flex items-center gap-1.5 transition-all disabled:opacity-45"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" /> Step 2: Self-Heal Nodes
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : showRestoredOutput ? (
+                  <div className="space-y-3">
+                    {isImage && !isEncrypted && streamUrl ? (
+                      <div className="rounded-xl overflow-hidden border border-[#B4CDB6] bg-[#FAF8F5] flex items-center justify-center">
+                        <img
+                          src={streamUrl}
+                          alt={`RS(8,4) Restored ${resolvedName}`}
+                          className="w-full max-h-44 object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-[#EAF2EA]/50 border border-[#B4CDB6] p-3 text-xs text-[#2D2D2D] flex items-center gap-2">
+                        <FileCode2 className="w-4 h-4 text-[#7A9E7E] shrink-0" />
+                        <span>
+                          RS(8,4) matrix recovery verified across {validShards}/12 surviving shards. Ready for
+                          bit-exact download.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono-tech text-[#7A9E7E] flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        {isHealthy ? '12/12 Shards Online & Verified' : 'Bit-Exact Match (Click Self-Heal to restore 12/12)'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {!isHealthy && onSelfHeal && (
+                          <button
+                            type="button"
+                            disabled={isProcessing}
+                            onClick={onSelfHeal}
+                            className="px-3 py-1.5 rounded-lg bg-[#EAF2EA] hover:bg-[#DCEAD8] border border-[#B4CDB6] text-[#7A9E7E] text-[11px] font-semibold flex items-center gap-1 transition-all"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" /> Self-Heal to 12/12
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (streamUrl) {
+                              window.open(streamUrl, '_blank');
+                            } else if (onDownload) {
+                              onDownload();
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#7A9E7E] hover:bg-[#668B6A] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-all"
+                        >
+                          <Download className="w-3.5 h-3.5" /> Download Restored File
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
               </div>
-
-              {isVideo ? (
-                <video
-                  src={previewUrl}
-                  controls
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  className="w-full max-h-64 rounded-xl border border-[#B4CDB6] bg-[#1A1A1A]"
-                />
-              ) : (
-                <img
-                  src={previewUrl}
-                  alt={`Recovered ${filename}`}
-                  className="w-full max-h-64 object-contain rounded-xl border border-[#B4CDB6] bg-[#FFFFFF]"
-                />
-              )}
-            </div>
-          )}
-
-          {canDownload && previewUrl && !isVideo && !isImage && (
-            <div className="pt-2 border-t border-[#B4CDB6]/60 flex items-center justify-between text-xs text-[#2D2D2D]">
-              <span className="flex items-center gap-1.5 font-medium">
-                <FileCheck className="w-3.5 h-3.5 text-[#7A9E7E]" />
-                Recovered payload verified in browser memory ({filename || 'payload.bin'})
-              </span>
-              <span className="font-mono-tech text-[11px] text-[#6B6B6B]">
-                {previewSize.toLocaleString()} bytes
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {matched === false && (
-        <div className="bg-[#FAEAEA] border border-[#E8AAAC] rounded-xl p-3 text-center text-xs text-[#B5363A] font-semibold">
-          HASH MISMATCH DETECTED — Reconstructed digest does not match original file hash.
+            );
+          })()}
         </div>
       )}
     </div>

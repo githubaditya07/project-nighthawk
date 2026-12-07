@@ -165,7 +165,7 @@ fn decode_chunked(input: &[u8]) -> Vec<u8> {
 pub struct MeshManager {
     base_dir: PathBuf,
     remote_urls: Vec<Option<String>>,
-    nodes: Arc<RwLock<Vec<NodeInfo>>>,
+    pub nodes: Arc<RwLock<Vec<NodeInfo>>>,
     online_since: Arc<RwLock<Vec<Option<Instant>>>>,
     auto_heal: Arc<AtomicBool>,
 }

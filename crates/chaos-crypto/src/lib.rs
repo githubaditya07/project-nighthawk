@@ -153,6 +153,89 @@ pub fn export_benchmarks_csv(runs: &[BenchmarkRun]) -> String {
     csv
 }
 
+/// Strips EXIF/GPS/comment metadata from JPEG (`APP1` 0xFFE1 / `COM` 0xFFFE) and PNG (`eXIf`/`tEXt`/`iTXt`/`zTXt`) images.
+/// Returns `(cleaned_bytes, stripped_any)`.
+pub fn strip_exif_metadata(bytes: &[u8], mime_type: &str) -> (Vec<u8>, bool) {
+    let lower_mime = mime_type.to_lowercase();
+
+    // JPEG: starts with FF D8
+    if (lower_mime.contains("jpeg") || lower_mime.contains("jpg") || bytes.starts_with(&[0xFF, 0xD8]))
+        && bytes.len() >= 4
+        && bytes[0] == 0xFF
+        && bytes[1] == 0xD8
+    {
+        let mut out = Vec::with_capacity(bytes.len());
+        out.extend_from_slice(&bytes[..2]);
+        let mut i = 2;
+        let mut stripped = false;
+
+        while i + 1 < bytes.len() {
+            if bytes[i] != 0xFF {
+                out.extend_from_slice(&bytes[i..]);
+                return (out, stripped);
+            }
+            let marker = bytes[i + 1];
+            // SOS (FF DA) or EOI (FF D9): copy rest of bitstream verbatim
+            if marker == 0xDA || marker == 0xD9 {
+                out.extend_from_slice(&bytes[i..]);
+                return (out, stripped);
+            }
+            // Standalone markers without length
+            if marker == 0x00 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+                out.extend_from_slice(&bytes[i..i + 2]);
+                i += 2;
+                continue;
+            }
+            if i + 3 >= bytes.len() {
+                out.extend_from_slice(&bytes[i..]);
+                return (out, stripped);
+            }
+            let seg_len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+            let total_seg = 2 + seg_len;
+            if seg_len < 2 || i + total_seg > bytes.len() {
+                out.extend_from_slice(&bytes[i..]);
+                return (out, stripped);
+            }
+            // Drop APP1 (0xE1 = EXIF/XMP/GPS) and COM (0xFE)
+            if marker == 0xE1 || marker == 0xFE {
+                stripped = true;
+            } else {
+                out.extend_from_slice(&bytes[i..i + total_seg]);
+            }
+            i += total_seg;
+        }
+        return (out, stripped);
+    }
+
+    // PNG: 8-byte signature 89 50 4E 47 0D 0A 1A 0A
+    const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    if (lower_mime.contains("png") || bytes.starts_with(&PNG_SIG)) && bytes.len() > 8 && bytes.starts_with(&PNG_SIG) {
+        let mut out = Vec::with_capacity(bytes.len());
+        out.extend_from_slice(&PNG_SIG);
+        let mut i = 8;
+        let mut stripped = false;
+
+        while i + 12 <= bytes.len() {
+            let chunk_len = u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]) as usize;
+            let total_chunk = 12usize.saturating_add(chunk_len);
+            if i + total_chunk > bytes.len() {
+                out.extend_from_slice(&bytes[i..]);
+                return (out, stripped);
+            }
+            let chunk_type = &bytes[i + 4..i + 8];
+            if chunk_type == b"eXIf" || chunk_type == b"tEXt" || chunk_type == b"iTXt" || chunk_type == b"zTXt" {
+                stripped = true;
+            } else {
+                out.extend_from_slice(&bytes[i..i + total_chunk]);
+            }
+            i += total_chunk;
+        }
+        return (out, stripped);
+    }
+
+    (bytes.to_vec(), false)
+}
+
 // Minimal internal hex decoder helper to avoid external hex dependency
 mod hex {
     pub fn decode(s: &str) -> Result<Vec<u8>, ()> {

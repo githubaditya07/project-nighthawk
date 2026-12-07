@@ -190,8 +190,8 @@ export const BenchmarkPanel: React.FC<BenchmarkPanelProps> = ({
         )}
 
         <div className="pt-3 border-t border-[#E8E4DC] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B6B6B]">
-          <span>Team StrawHats &middot; IEEE BMSIT&amp;M Winter of Projects 2026</span>
-          <span className="font-mono-tech text-[#1A1A1A]">COMSOC-SW-02</span>
+          <span>NIGHTHAWK Decentralized Mesh</span>
+          <span className="font-mono-tech text-[#1A1A1A]">1.50&times; RS(8,4) + Blake3</span>
         </div>
       </div>
     </div>

@@ -45,8 +45,8 @@ export const HudBar: React.FC<HudBarProps> = ({ state, onReset, isResetting, las
               </h1>
             </div>
             <p className="text-[11px] text-mid-grey font-sans tracking-wide">
-              IEEE BMSIT&M Winter of Projects 2026 &middot; Track{' '}
-              <span className="font-mono text-dark-grey font-medium">COMSOC-SW-02</span>
+              Self-Healing Storage Mesh &middot;{' '}
+              <span className="font-mono text-dark-grey font-medium">RS(8,4) + Blake3</span>
             </p>
           </div>
         </div>

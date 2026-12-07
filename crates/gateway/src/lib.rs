@@ -1,15 +1,19 @@
+pub mod db;
+pub mod extra_handlers;
+
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         DefaultBodyLimit, Multipart, Path, State,
     },
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use chaos_crypto::{
-    compute_merkle_root, export_benchmarks_csv, format_hex_preview, hash_bytes, verify_shard,
+    compute_merkle_root, export_benchmarks_csv, format_hex_preview, hash_bytes,
+    strip_exif_metadata, verify_shard,
 };
 use core_codec::{encode_rs84, reconstruct_and_regenerate, DATA_SHARDS, TOTAL_SHARDS};
 use mesh_node::{MeshManager, NodeInspectResponse, TOTAL_NODES};
@@ -20,7 +24,10 @@ use shared::{
 };
 use std::{
     path::{Path as StdPath, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Instant,
 };
 use tokio::sync::{broadcast, RwLock};
@@ -100,8 +107,11 @@ async fn remove_vault_file(data_dir: &StdPath, filename: &str) {
 
 async fn wipe_vault(data_dir: &StdPath) {
     let dir = vault_dir(data_dir);
-    if dir.exists() {
-        let _ = tokio::fs::remove_dir_all(dir).await;
+    for name in ["manifest.json", "original.bin", "reconstructed.bin"] {
+        let p = dir.join(name);
+        if p.exists() {
+            let _ = tokio::fs::remove_file(p).await;
+        }
     }
 }
 
@@ -170,6 +180,8 @@ fn get_iso_timestamp() -> String {
 
 pub struct GatewayState {
     pub data_dir: PathBuf,
+    pub db: sqlx::SqlitePool,
+    pub scrubber_enabled: Arc<AtomicBool>,
     pub mesh: MeshManager,
     pub manifest: Option<FileManifest>,
     pub original_bytes: Option<Vec<u8>>,
@@ -474,13 +486,46 @@ pub struct CorruptedShardPreviewResponse {
 }
 
 pub async fn create_app_state(data_dir: PathBuf) -> AppState {
+    let db = db::init_db(&data_dir)
+        .await
+        .expect("Failed to initialize SQLite database");
     let mesh = MeshManager::new(&data_dir);
     let loaded = load_vault_on_startup(&data_dir, &mesh).await;
     let (tx, _rx) = broadcast::channel::<TelemetryEvent>(512);
+    let scrubber_enabled = Arc::new(AtomicBool::new(false));
 
-    AppState {
+    // Migrate active manifest into SQLite vault_files if missing
+    if let Some(ref m) = loaded.manifest {
+        let exists: Option<(String,)> =
+            sqlx::query_as("SELECT file_id FROM vault_files WHERE file_id = ?")
+                .bind(&m.file_id)
+                .fetch_optional(&db)
+                .await
+                .unwrap_or(None);
+        if exists.is_none() {
+            let mime = content_type_for_filename(&m.filename);
+            let now = chrono::Utc::now().to_rfc3339();
+            let _ = sqlx::query(
+                "INSERT INTO vault_files (file_id, user_id, filename, mime_type, original_size, original_blake3, merkle_root, encrypted_client_side, exif_stripped, in_locked_safe, starred, archived, trashed, local_offloaded, album, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, NULL, ?)",
+            )
+            .bind(&m.file_id)
+            .bind(db::DEMO_USER_ID)
+            .bind(&m.filename)
+            .bind(mime)
+            .bind(m.original_size as i64)
+            .bind(&m.original_blake3)
+            .bind(&m.merkle_root)
+            .bind(&now)
+            .execute(&db)
+            .await;
+        }
+    }
+
+    let app = AppState {
         inner: Arc::new(RwLock::new(GatewayState {
             data_dir,
+            db,
+            scrubber_enabled,
             mesh,
             manifest: loaded.manifest,
             original_bytes: loaded.original_bytes,
@@ -495,21 +540,85 @@ pub async fn create_app_state(data_dir: PathBuf) -> AppState {
             cached_shards: loaded.cached_shards,
         })),
         tx,
-    }
+    };
+
+    // Spawn 15-second Autonomous Background Scrubber
+    let scrubber_app = app.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let enabled = scrubber_app
+                .inner
+                .read()
+                .await
+                .scrubber_enabled
+                .load(Ordering::Relaxed);
+            if !enabled {
+                continue;
+            }
+            let (health, _) = evaluate_mesh_health(&scrubber_app).await;
+            if health.is_recoverable && health.valid_shards < TOTAL_SHARDS {
+                let _ = handle_heal(State(scrubber_app.clone())).await;
+            }
+        }
+    });
+
+    // Spawn OS Folder Auto-Sync Watcher (notify crate)
+    extra_handlers::spawn_os_folder_watcher(app.clone());
+
+    app
 }
 
 pub fn build_router(state: AppState) -> Router {
     let cors = CorsLayer::permissive();
-    let ui_dist = std::env::var("NIGHTHAWK_UI_DIST")
+    let ui_dist = std::env::var("STATIC_DIR")
+        .or_else(|_| std::env::var("NIGHTHAWK_UI_DIST"))
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("war-room-ui/dist"));
+        .unwrap_or_else(|_| PathBuf::from("./war-room-ui/dist"));
     let serve_dir = ServeDir::new(&ui_dist).fallback(ServeFile::new(ui_dist.join("index.html")));
 
     Router::new()
         .route("/api/state", get(handle_get_state))
         .route("/api/mesh/health", get(handle_mesh_health))
         .route("/api/upload", post(handle_upload))
+        .route("/api/auth/register", post(extra_handlers::handle_register))
+        .route("/api/auth/login", post(extra_handlers::handle_login))
+        .route("/api/auth/demo-login", post(extra_handlers::handle_demo_login))
+        .route("/api/auth/me", get(extra_handlers::handle_auth_me))
+        .route("/api/auth/verify-safe-pin", post(extra_handlers::handle_verify_safe_pin))
+        .route("/api/plans", get(extra_handlers::handle_get_plans))
+        .route("/api/plans/select", post(extra_handlers::handle_select_plan))
+        .route("/api/vault", get(extra_handlers::handle_get_vault))
+        .route("/api/vault/seed-demo", post(extra_handlers::handle_seed_demo))
+        .route("/api/vault/{file_id}/stream", get(extra_handlers::handle_vault_stream))
+        .route("/api/vault/{file_id}/activate", post(extra_handlers::handle_vault_activate))
+        .route("/api/vault/{file_id}/damaged-preview", get(extra_handlers::handle_vault_damaged_preview))
+        .route("/api/vault/{file_id}/certificate", get(extra_handlers::handle_vault_certificate))
+        .route("/api/vault/{file_id}/star", post(extra_handlers::handle_vault_star))
+        .route("/api/vault/{file_id}/archive", post(extra_handlers::handle_vault_archive))
+        .route("/api/vault/{file_id}/trash", post(extra_handlers::handle_vault_trash))
+        .route("/api/vault/{file_id}/offload", post(extra_handlers::handle_vault_offload))
+        .route("/api/vault/{file_id}/safe", post(extra_handlers::handle_vault_safe))
+        .route("/api/vault/{file_id}/album", post(extra_handlers::handle_vault_album))
+        .route("/api/vault/{file_id}/permanent", delete(extra_handlers::handle_vault_permanent_delete))
+        .route("/api/vault/{file_id}/share", post(extra_handlers::handle_create_share))
+        .route("/api/transfers/send", post(extra_handlers::handle_transfer_send))
+        .route("/api/transfers/inbox", get(extra_handlers::handle_transfer_inbox))
+        .route("/api/transfers/{id}/receive", post(extra_handlers::handle_transfer_receive))
+        .route("/api/share/links", get(extra_handlers::handle_list_share_links))
+        .route("/api/share/{token}/stream", get(extra_handlers::handle_share_stream))
+        .route("/api/share/{token}/revoke", post(extra_handlers::handle_revoke_share))
+        .route("/share/{token}", get(extra_handlers::handle_share_page))
+        .route("/api/security/audit-logs", get(extra_handlers::handle_security_audit_logs))
+        .route("/api/scrubber/toggle", post(extra_handlers::handle_scrubber_toggle))
+        .route("/api/sync/folder", get(extra_handlers::handle_get_sync_folder).post(extra_handlers::handle_set_sync_folder))
+        .route("/api/network/lan-info", get(extra_handlers::handle_lan_info))
+        .route("/mobile-sync", get(extra_handlers::handle_mobile_sync_page))
         .route("/api/file/stages", get(handle_file_stages))
+        .route("/api/nodes/register", post(extra_handlers::handle_node_register))
+        .route("/api/nodes/heartbeat", post(extra_handlers::handle_node_heartbeat))
         .route("/api/nodes/{id}/health", get(handle_node_health))
         .route("/api/nodes/{id}/revive", post(handle_node_revive))
         .route("/api/node/{node_id}/inspect", get(handle_node_inspect))
@@ -534,7 +643,8 @@ pub fn build_router(state: AppState) -> Router {
 pub async fn run() {
     tracing_subscriber::fmt::init();
 
-    let data_dir = std::env::var("NIGHTHAWK_DATA_DIR")
+    let data_dir = std::env::var("DATA_DIR")
+        .or_else(|_| std::env::var("NIGHTHAWK_DATA_DIR"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("./data"));
 
@@ -547,7 +657,8 @@ pub async fn run() {
         .await
         .unwrap_or_else(|e| panic!("Failed to bind to {}: {}", bind_addr, e));
 
-    let lan_mode = std::env::var("NIGHTHAWK_NODE_URLS")
+    let lan_mode = std::env::var("MESH_NODE_URLS")
+        .or_else(|_| std::env::var("NIGHTHAWK_NODE_URLS"))
         .map(|s| !s.trim().is_empty())
         .unwrap_or(false);
 
@@ -573,10 +684,36 @@ async fn handle_mesh_health(State(app): State<AppState>) -> Json<MeshHealthRepor
     Json(health)
 }
 
-async fn handle_get_state(State(app): State<AppState>) -> Json<SystemSnapshot> {
-    let state = app.inner.read().await;
-    let nodes = state.mesh.get_nodes().await;
-    let active_nodes = state.mesh.get_active_count().await;
+async fn handle_get_state(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<SystemSnapshot>, ApiError> {
+    let user_id = extra_handlers::resolve_user_id_or_demo(&headers, None)?;
+    let (nodes, active_nodes, manifest, impairment, benchmarks, reconstructed_blake3, integrity_verified, can_download, db) = {
+        let state = app.inner.read().await;
+        let nodes = state.mesh.get_nodes().await;
+        let active_nodes = state.mesh.get_active_count().await;
+        let can_download = state.reconstructed_bytes.is_some()
+            && state.integrity_verified == Some(true);
+        (
+            nodes,
+            active_nodes,
+            state.manifest.clone(),
+            state.impairment.clone(),
+            state.benchmarks.clone(),
+            state.reconstructed_blake3.clone(),
+            state.integrity_verified,
+            can_download,
+            state.db.clone(),
+        )
+    };
+
+    let (active_plan, plan_name, storage_limit_bytes, logical_used_bytes) =
+        db::get_user_quota(&db, &user_id)
+            .await
+            .unwrap_or_else(|_| ("starter_free".to_string(), "Starter Free".to_string(), 15 * db::GB, 0));
+    let physical_mesh_bytes = ((logical_used_bytes as f64) * 1.5).round() as u64;
+    let replication_3x_equivalent_bytes = logical_used_bytes * 3;
 
     let redundancy_level = if active_nodes == 12 {
         "Optimal (1.50x RS(8,4))".to_string()
@@ -586,38 +723,66 @@ async fn handle_get_state(State(app): State<AppState>) -> Json<SystemSnapshot> {
         format!("Critical Failure ({}/12 surviving - Redundancy Lost)", active_nodes)
     };
 
-    let can_download = state.reconstructed_bytes.is_some()
-        && state.integrity_verified == Some(true);
-
-    Json(SystemSnapshot {
+    Ok(Json(SystemSnapshot {
         nodes,
-        manifest: state.manifest.clone(),
-        impairment: state.impairment.clone(),
+        manifest,
+        impairment,
         active_nodes,
         redundancy_level,
-        benchmarks: state.benchmarks.clone(),
-        reconstructed_blake3: state.reconstructed_blake3.clone(),
-        integrity_verified: state.integrity_verified,
+        benchmarks,
+        reconstructed_blake3,
+        integrity_verified,
         can_download,
-    })
+        active_plan,
+        plan_name,
+        storage_limit_bytes,
+        logical_used_bytes,
+        physical_mesh_bytes,
+        replication_3x_equivalent_bytes,
+    }))
 }
 
 async fn handle_upload(
     State(app): State<AppState>,
+    headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Result<Json<FileManifest>, ApiError> {
+    let user_id = extra_handlers::resolve_user_id_or_demo(&headers, None)?;
     let mut file_name = "payload.bin".to_string();
     let mut file_bytes = Vec::new();
+    let mut encrypted_client_side = false;
+    let mut strip_exif = true;
+    let mut album: Option<String> = None;
+    let mut in_locked_safe = false;
 
     while let Ok(Some(field)) = multipart.next_field().await {
-        if field.name() == Some("file") {
+        let fname = field.name().unwrap_or("").to_string();
+        if fname == "file" {
             if let Some(name) = field.file_name() {
                 file_name = name.to_string();
             }
             if let Ok(bytes) = field.bytes().await {
                 file_bytes = bytes.to_vec();
             }
-            break;
+        } else if fname == "encrypted_client_side" {
+            if let Ok(val) = field.text().await {
+                encrypted_client_side = val == "true" || val == "1";
+            }
+        } else if fname == "strip_exif" {
+            if let Ok(val) = field.text().await {
+                strip_exif = val != "false" && val != "0";
+            }
+        } else if fname == "album" {
+            if let Ok(val) = field.text().await {
+                let trimmed = val.trim().to_string();
+                if !trimmed.is_empty() {
+                    album = Some(trimmed);
+                }
+            }
+        } else if fname == "in_locked_safe" {
+            if let Ok(val) = field.text().await {
+                in_locked_safe = val == "true" || val == "1";
+            }
         }
     }
 
@@ -626,6 +791,56 @@ async fn handle_upload(
             StatusCode::BAD_REQUEST,
             "File payload is empty",
         ));
+    }
+
+    let (data_dir, impairment, db) = {
+        let s = app.inner.read().await;
+        (s.data_dir.clone(), s.impairment.clone(), s.db.clone())
+    };
+
+    // Enforce plan storage quota
+    let (_, _, storage_limit_bytes, logical_used_bytes) = db::get_user_quota(&db, &user_id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if logical_used_bytes.saturating_add(file_bytes.len() as u64) > storage_limit_bytes {
+        return Err(ApiError::new(
+            StatusCode::PAYMENT_REQUIRED,
+            "Storage quota exceeded — upgrade plan in Plans & Quota",
+        ));
+    }
+
+    let mime_type = if encrypted_client_side {
+        "application/octet-stream"
+    } else {
+        content_type_for_filename(&file_name)
+    };
+
+    let mut exif_stripped = false;
+    if strip_exif && !encrypted_client_side {
+        let (cleaned, did_strip) = strip_exif_metadata(&file_bytes, mime_type);
+        if did_strip {
+            file_bytes = cleaned;
+            exif_stripped = true;
+            db::log_security_event(
+                &db,
+                Some(&user_id),
+                "EXIF_GPS_STRIPPED",
+                "INFO",
+                &format!("Stripped EXIF/GPS metadata from {} prior to sharding", file_name),
+            )
+            .await;
+        }
+    }
+
+    if encrypted_client_side {
+        db::log_security_event(
+            &db,
+            Some(&user_id),
+            "CLIENT_E2EE_UPLOAD",
+            "INFO",
+            &format!("Ingested zero-knowledge AES-256-GCM ciphertext for {}", file_name),
+        )
+        .await;
     }
 
     let start = Instant::now();
@@ -657,20 +872,16 @@ async fn handle_upload(
 
     let merkle_root = compute_merkle_root(&shard_hashes);
     let encode_ms = start.elapsed().as_millis();
+    let file_id = Uuid::new_v4().to_string();
 
     let manifest = FileManifest {
-        file_id: Uuid::new_v4().to_string(),
+        file_id: file_id.clone(),
         filename: file_name.clone(),
         original_size: file_bytes.len(),
         original_blake3: original_blake3.clone(),
         merkle_root: merkle_root.clone(),
         storage_overhead: 1.50,
         shards: shard_metas.clone(),
-    };
-
-    let (data_dir, impairment) = {
-        let s = app.inner.read().await;
-        (s.data_dir.clone(), s.impairment.clone())
     };
 
     // Write all 12 shards to their respective nodes
@@ -711,7 +922,30 @@ async fn handle_upload(
     save_vault_bytes(&data_dir, "original.bin", &file_bytes)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let files_dir = data_dir.join("vault").join("files");
+    let _ = tokio::fs::create_dir_all(&files_dir).await;
+    let _ = tokio::fs::write(files_dir.join(format!("{}.bin", file_id)), &file_bytes).await;
     remove_vault_file(&data_dir, "reconstructed.bin").await;
+
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO vault_files (file_id, user_id, filename, mime_type, original_size, original_blake3, merkle_root, encrypted_client_side, exif_stripped, in_locked_safe, starred, archived, trashed, local_offloaded, album, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?)",
+    )
+    .bind(&file_id)
+    .bind(&user_id)
+    .bind(&file_name)
+    .bind(mime_type)
+    .bind(file_bytes.len() as i64)
+    .bind(&original_blake3)
+    .bind(&merkle_root)
+    .bind(if encrypted_client_side { 1i64 } else { 0i64 })
+    .bind(if exif_stripped { 1i64 } else { 0i64 })
+    .bind(if in_locked_safe { 1i64 } else { 0i64 })
+    .bind(album)
+    .bind(&now)
+    .execute(&db)
+    .await
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     app.broadcast(TelemetryEvent::FileEncoded {
         manifest: manifest.clone(),
@@ -1039,7 +1273,10 @@ async fn handle_chaos_kill(
     let random = payload.random.unwrap_or(false);
 
     let (killed, active) = {
-        let state = app.inner.read().await;
+        let mut state = app.inner.write().await;
+        state.reconstructed_bytes = None;
+        state.reconstructed_blake3 = None;
+        state.integrity_verified = None;
         state.mesh.kill_nodes(count, random, payload.node_ids).await
     };
 
@@ -1267,6 +1504,9 @@ async fn handle_chaos_corrupt(
     // Mark shard as corrupt in manifest and persist
     let (data_dir, updated_manifest) = {
         let mut state = app.inner.write().await;
+        state.reconstructed_bytes = None;
+        state.reconstructed_blake3 = None;
+        state.integrity_verified = None;
         if let Some(manifest) = &mut state.manifest {
             if shard_id < manifest.shards.len() {
                 manifest.shards[shard_id].is_corrupt = true;
@@ -1340,6 +1580,9 @@ async fn handle_chaos_roulette(
 
             let (data_dir, updated_manifest) = {
                 let mut state = app.inner.write().await;
+                state.reconstructed_bytes = None;
+                state.reconstructed_blake3 = None;
+                state.integrity_verified = None;
                 if let Some(manifest) = &mut state.manifest {
                     if sid < manifest.shards.len() {
                         manifest.shards[sid].is_corrupt = true;

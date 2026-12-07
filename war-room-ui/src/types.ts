@@ -63,6 +63,12 @@ export interface SystemSnapshot {
   reconstructed_blake3: string | null;
   integrity_verified: boolean | null;
   can_download: boolean;
+  active_plan: string;
+  plan_name: string;
+  storage_limit_bytes: number;
+  logical_used_bytes: number;
+  physical_mesh_bytes: number;
+  replication_3x_equivalent_bytes: number;
 }
 
 export interface DropletStats {
@@ -87,3 +93,23 @@ export type TelemetryEvent =
   | { type: 'DropletProgress'; payload: DropletStats }
   | { type: 'MetricsUpdate'; payload: { benchmark: BenchmarkRun } }
   | { type: 'SystemReset'; payload: Record<string, never> };
+
+
+export interface VaultFileItem {
+  file_id: string;
+  user_id: string;
+  filename: string;
+  mime_type: string;
+  original_size: number;
+  original_blake3: string;
+  merkle_root: string;
+  encrypted_client_side: boolean;
+  exif_stripped: boolean;
+  in_locked_safe: boolean;
+  starred: boolean;
+  archived: boolean;
+  trashed: boolean;
+  local_offloaded: boolean;
+  album: string | null;
+  created_at: string;
+}

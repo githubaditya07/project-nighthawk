@@ -105,6 +105,30 @@ pub struct SystemSnapshot {
     pub reconstructed_blake3: Option<String>,
     pub integrity_verified: Option<bool>,
     pub can_download: bool,
+    #[serde(default = "default_active_plan")]
+    pub active_plan: String,
+    #[serde(default = "default_plan_name")]
+    pub plan_name: String,
+    #[serde(default = "default_storage_limit")]
+    pub storage_limit_bytes: u64,
+    #[serde(default)]
+    pub logical_used_bytes: u64,
+    #[serde(default)]
+    pub physical_mesh_bytes: u64,
+    #[serde(default)]
+    pub replication_3x_equivalent_bytes: u64,
+}
+
+fn default_active_plan() -> String {
+    "starter_free".to_string()
+}
+
+fn default_plan_name() -> String {
+    "Starter Free".to_string()
+}
+
+fn default_storage_limit() -> u64 {
+    16_106_127_360
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
