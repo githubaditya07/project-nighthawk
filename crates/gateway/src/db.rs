@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 pub const DEMO_USER_ID: &str = "00000000-0000-0000-0000-000000000001";
 pub const DEMO_EMAIL: &str = "demo@nighthawk.io";
+pub const MESH_USER_ID: &str = "00000000-0000-0000-0000-000000000003";
+pub const MESH_EMAIL: &str = "mesh@nighthawk.io";
 pub const DEMO_PASSWORD: &str = "Nighthawk@2026";
 pub const DEMO_DISPLAY_NAME: &str = "Team StrawHats";
 pub const DEMO_SAFE_PIN: &str = "1234";
@@ -151,6 +153,7 @@ pub struct TransferRow {
     pub original_size: i64,
     pub original_blake3: String,
     pub merkle_root: String,
+    pub encrypted_client_side: i64,
     pub status: String,
     pub shards_at_receive: Option<i64>,
     pub created_at: String,
@@ -316,6 +319,7 @@ pub async fn init_db(data_dir: &Path) -> Result<SqlitePool, String> {
             original_size INTEGER NOT NULL,
             original_blake3 TEXT NOT NULL,
             merkle_root TEXT NOT NULL,
+            encrypted_client_side INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL,
             shards_at_receive INTEGER,
             created_at TEXT NOT NULL
@@ -325,6 +329,12 @@ pub async fn init_db(data_dir: &Path) -> Result<SqlitePool, String> {
     .execute(&pool)
     .await
     .map_err(|e| format!("Migration transfers failed: {}", e))?;
+
+    let _ = sqlx::query(
+        "ALTER TABLE transfers ADD COLUMN encrypted_client_side INTEGER NOT NULL DEFAULT 0",
+    )
+    .execute(&pool)
+    .await;
 
     // Seed default demo user + 3-Laptop Role Accounts if missing
     let seeded_accounts = [

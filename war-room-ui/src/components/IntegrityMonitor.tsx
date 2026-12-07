@@ -59,6 +59,7 @@ interface FileStagesResponse {
 
 export interface IntegrityMonitorProps {
   hasManifest?: boolean;
+  isMiddleman?: boolean;
   isDegraded?: boolean;
   nodes?: NodeInfo[];
   vaultFiles?: VaultFileItem[];
@@ -111,6 +112,7 @@ const formatBytes = (bytes: number) => {
 
 export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
   hasManifest = false,
+  isMiddleman = false,
   nodes = [],
   vaultFiles = [],
   activeFileId = null,
@@ -183,6 +185,8 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
   const isRecoverable = validShards >= 8;
   const isImage = isImageFilename(resolvedName);
   const isEncrypted = Boolean(activeVaultFile?.encrypted_client_side);
+  const isProtectedForMiddleman =
+    isMiddleman && (isEncrypted || Boolean(activeVaultFile?.in_locked_safe));
 
   const tokenQuery = token ? `token=${encodeURIComponent(token)}` : '';
   const streamUrl = resolvedFileId
@@ -393,7 +397,17 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
               </div>
             </div>
 
-            {isImage && !isEncrypted && streamUrl ? (
+            {isProtectedForMiddleman ? (
+              <div className="rounded-xl bg-[#1A1A1A] text-[#FAF7F2] p-4 space-y-1.5 border border-[#E8E4DC]">
+                <div className="text-xs font-semibold flex items-center gap-1.5 text-[#7BAFD4]">
+                  <Lock className="w-4 h-4" />
+                  <span>Zero-Trust Protected Payload (Middleman View Blocked)</span>
+                </div>
+                <p className="text-[11px] text-white/75 leading-relaxed">
+                  This payload is client-side encrypted / protected. As Middleman Mesh, you can route, kill, corrupt, and self-heal its 12 shards, but you cannot view the plaintext image or text.
+                </p>
+              </div>
+            ) : isImage && !isEncrypted && streamUrl ? (
               <div className="rounded-xl overflow-hidden border border-[#E8E4DC] bg-[#FAF8F5] flex items-center justify-center">
                 <img
                   src={streamUrl}
@@ -645,7 +659,14 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
                   </div>
                 ) : showRestoredOutput ? (
                   <div className="space-y-3">
-                    {isImage && !isEncrypted && streamUrl ? (
+                    {isProtectedForMiddleman ? (
+                      <div className="rounded-xl bg-[#1A1A1A] text-[#FAF7F2] p-4 flex items-center gap-2 text-xs">
+                        <Lock className="w-4 h-4 text-[#7BAFD4] shrink-0" />
+                        <span>
+                          RS(8,4) ciphertext integrity verified across {validShards}/12 shards. Plaintext download &amp; preview are locked for Middleman.
+                        </span>
+                      </div>
+                    ) : isImage && !isEncrypted && streamUrl ? (
                       <div className="rounded-xl overflow-hidden border border-[#B4CDB6] bg-[#FAF8F5] flex items-center justify-center">
                         <img
                           src={streamUrl}
@@ -679,19 +700,21 @@ export const IntegrityMonitor: React.FC<IntegrityMonitorProps> = ({
                             <Sparkles className="w-3.5 h-3.5" /> Self-Heal to 12/12
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (streamUrl) {
-                              window.open(streamUrl, '_blank');
-                            } else if (onDownload) {
-                              onDownload();
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-[#7A9E7E] hover:bg-[#668B6A] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-all"
-                        >
-                          <Download className="w-3.5 h-3.5" /> Download Restored File
-                        </button>
+                        {!isProtectedForMiddleman && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (streamUrl) {
+                                window.open(streamUrl, '_blank');
+                              } else if (onDownload) {
+                                onDownload();
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#7A9E7E] hover:bg-[#668B6A] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-all"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Download Restored File
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

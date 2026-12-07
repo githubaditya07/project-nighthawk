@@ -25,6 +25,7 @@ import { BenchmarkPanel } from '../../components/BenchmarkPanel';
 interface MeshLabViewProps {
   apiBase: string;
   token: string | null;
+  userEmail?: string;
   snapshot: SystemSnapshot;
   vaultFiles: VaultFileItem[];
   logs: LogItem[];
@@ -58,6 +59,7 @@ interface MeshLabViewProps {
 export const MeshLabView: React.FC<MeshLabViewProps> = ({
   apiBase,
   token,
+  userEmail = '',
   snapshot,
   vaultFiles,
   logs,
@@ -350,6 +352,7 @@ export const MeshLabView: React.FC<MeshLabViewProps> = ({
             {subTab === 'xray' && (
               <IntegrityMonitor
                 hasManifest={Boolean(snapshot.manifest)}
+                isMiddleman={userEmail === 'mesh@nighthawk.io'}
                 isDegraded={
                   snapshot.active_nodes < 12 ||
                   Boolean(snapshot.manifest?.shards.some((s) => s.is_corrupt)) ||

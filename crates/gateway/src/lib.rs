@@ -2036,17 +2036,53 @@ fn content_type_for_filename(filename: &str) -> &'static str {
     }
 }
 
-async fn handle_download(State(app): State<AppState>) -> Response {
-    let state = app.inner.read().await;
-    match (&state.reconstructed_bytes, &state.manifest) {
+async fn handle_download(
+    State(app): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let is_middleman = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .and_then(|tok| db::decode_jwt(tok).ok())
+        .map(|claims| claims.sub == db::MESH_USER_ID)
+        .unwrap_or(false);
+
+    let (reconstructed, manifest_opt, db_pool) = {
+        let state = app.inner.read().await;
+        (
+            state.reconstructed_bytes.clone(),
+            state.manifest.clone(),
+            state.db.clone(),
+        )
+    };
+
+    match (reconstructed, manifest_opt) {
         (Some(bytes), Some(manifest)) => {
+            if is_middleman {
+                let protected: Option<(i64, i64)> = sqlx::query_as(
+                    "SELECT encrypted_client_side, in_locked_safe FROM vault_files WHERE file_id = ? LIMIT 1",
+                )
+                .bind(&manifest.file_id)
+                .fetch_optional(&db_pool)
+                .await
+                .ok()
+                .flatten();
+                if matches!(protected, Some((enc, safe)) if enc != 0 || safe != 0) {
+                    return ApiError::new(
+                        StatusCode::FORBIDDEN,
+                        "Zero-Trust Lock: Protected payload cannot be downloaded by Middleman Mesh",
+                    )
+                    .into_response();
+                }
+            }
             let content_type = content_type_for_filename(&manifest.filename);
             let filename = format!("attachment; filename=\"{}\"", manifest.filename);
-            let headers = [
+            let resp_headers = [
                 (header::CONTENT_TYPE, content_type),
                 (header::CONTENT_DISPOSITION, &filename),
             ];
-            (StatusCode::OK, headers, bytes.clone()).into_response()
+            (StatusCode::OK, resp_headers, bytes).into_response()
         }
         _ => ApiError::new(
             StatusCode::NOT_FOUND,

@@ -458,13 +458,20 @@ pub async fn handle_get_vault(
 ) -> Result<Json<Vec<VaultFileDto>>, ApiError> {
     let user_id = resolve_user_id_or_demo(&headers, None)?;
     let pool = app.inner.read().await.db.clone();
-    let rows: Vec<VaultFileRow> = sqlx::query_as(
-        "SELECT * FROM vault_files WHERE user_id = ? ORDER BY created_at DESC",
-    )
-    .bind(&user_id)
-    .fetch_all(&pool)
-    .await
-    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let rows: Vec<VaultFileRow> = if user_id == crate::db::MESH_USER_ID {
+        sqlx::query_as(
+            "SELECT vf.* FROM vault_files vf INNER JOIN transfers t ON vf.file_id = t.file_id ORDER BY vf.created_at DESC",
+        )
+        .fetch_all(&pool)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    } else {
+        sqlx::query_as("SELECT * FROM vault_files WHERE user_id = ? ORDER BY created_at DESC")
+            .bind(&user_id)
+            .fetch_all(&pool)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
 
     Ok(Json(rows.into_iter().map(VaultFileDto::from).collect()))
 }
@@ -484,18 +491,36 @@ pub async fn handle_vault_stream(
         (s.db.clone(), s.data_dir.clone())
     };
 
-    let row_opt: Option<VaultFileRow> =
+    let row_opt: Option<VaultFileRow> = if user_id == crate::db::MESH_USER_ID {
+        sqlx::query_as(
+            "SELECT vf.* FROM vault_files vf INNER JOIN transfers t ON vf.file_id = t.file_id WHERE vf.file_id = ? LIMIT 1",
+        )
+        .bind(&file_id)
+        .fetch_optional(&pool)
+        .await
+        .ok()
+        .flatten()
+    } else {
         sqlx::query_as("SELECT * FROM vault_files WHERE file_id = ? AND user_id = ?")
             .bind(&file_id)
             .bind(&user_id)
             .fetch_optional(&pool)
             .await
             .ok()
-            .flatten();
+            .flatten()
+    };
 
     let Some(row) = row_opt else {
         return ApiError::new(StatusCode::NOT_FOUND, "Vault file not found").into_response();
     };
+
+    if user_id == crate::db::MESH_USER_ID && (row.encrypted_client_side != 0 || row.in_locked_safe != 0) {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "Zero-Trust Lock: Protected payload cannot be viewed by Middleman Mesh",
+        )
+        .into_response();
+    }
 
     let file_path = data_dir.join("vault").join("files").join(format!("{}.bin", file_id));
     let bytes = match tokio::fs::read(&file_path).await {
@@ -2103,6 +2128,7 @@ pub struct TransferItemDto {
     pub original_size: u64,
     pub original_blake3: String,
     pub merkle_root: String,
+    pub encrypted_client_side: bool,
     pub status: String,
     pub shards_at_receive: Option<i64>,
     pub created_at: String,
@@ -2139,6 +2165,8 @@ pub async fn handle_transfer_send(
     let mut raw_bytes: Option<Vec<u8>> = None;
     let mut recipient_email = "user2@nighthawk.io".to_string();
     let mut strip_exif = true;
+    let mut encrypted_client_side = false;
+    let mut in_locked_safe = false;
 
     while let Ok(Some(field)) = multipart.next_field().await {
         let name = field.name().unwrap_or("").to_string();
@@ -2167,13 +2195,27 @@ pub async fn handle_transfer_send(
                     strip_exif = txt.trim() != "false" && txt.trim() != "0";
                 }
             }
+            "encrypted_client_side" => {
+                if let Ok(txt) = field.text().await {
+                    encrypted_client_side = txt.trim() == "true" || txt.trim() == "1";
+                }
+            }
+            "in_locked_safe" => {
+                if let Ok(txt) = field.text().await {
+                    in_locked_safe = txt.trim() == "true" || txt.trim() == "1";
+                }
+            }
             _ => {}
         }
     }
 
     let raw = raw_bytes.ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "Missing file"))?;
-    let mime = content_type_for_filename(&filename);
-    let (file_bytes, exif_stripped) = if strip_exif {
+    let mime = if encrypted_client_side {
+        "application/octet-stream"
+    } else {
+        content_type_for_filename(&filename)
+    };
+    let (file_bytes, exif_stripped) = if strip_exif && !encrypted_client_side {
         chaos_crypto::strip_exif_metadata(&raw, mime)
     } else {
         (raw, false)
@@ -2225,7 +2267,7 @@ pub async fn handle_transfer_send(
 
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
-        "INSERT INTO vault_files (file_id, user_id, filename, mime_type, original_size, original_blake3, merkle_root, encrypted_client_side, exif_stripped, in_locked_safe, starred, archived, trashed, local_offloaded, album, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 'Sent Transfers', ?)",
+        "INSERT INTO vault_files (file_id, user_id, filename, mime_type, original_size, original_blake3, merkle_root, encrypted_client_side, exif_stripped, in_locked_safe, starred, archived, trashed, local_offloaded, album, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 'Sent Transfers', ?)",
     )
     .bind(&file_id)
     .bind(&user_id)
@@ -2234,13 +2276,15 @@ pub async fn handle_transfer_send(
     .bind(file_bytes.len() as i64)
     .bind(&original_blake3)
     .bind(&merkle_root)
+    .bind(if encrypted_client_side { 1i64 } else { 0i64 })
     .bind(if exif_stripped { 1i64 } else { 0i64 })
+    .bind(if in_locked_safe { 1i64 } else { 0i64 })
     .bind(&now)
     .execute(&pool)
     .await;
 
     sqlx::query(
-        "INSERT INTO transfers (id, file_id, sender_email, recipient_email, filename, original_size, original_blake3, merkle_root, status, shards_at_receive, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'IN_MESH_TRANSIT', NULL, ?)",
+        "INSERT INTO transfers (id, file_id, sender_email, recipient_email, filename, original_size, original_blake3, merkle_root, encrypted_client_side, status, shards_at_receive, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_MESH_TRANSIT', NULL, ?)",
     )
     .bind(&transfer_id)
     .bind(&file_id)
@@ -2250,6 +2294,7 @@ pub async fn handle_transfer_send(
     .bind(file_bytes.len() as i64)
     .bind(&original_blake3)
     .bind(&merkle_root)
+    .bind(if encrypted_client_side { 1i64 } else { 0i64 })
     .bind(&now)
     .execute(&pool)
     .await
@@ -2357,6 +2402,7 @@ pub async fn handle_transfer_inbox(
             original_size: r.original_size.max(0) as u64,
             original_blake3: r.original_blake3,
             merkle_root: r.merkle_root,
+            encrypted_client_side: r.encrypted_client_side != 0,
             status: r.status,
             shards_at_receive: r.shards_at_receive,
             created_at: r.created_at,
@@ -2440,10 +2486,14 @@ pub async fn handle_transfer_receive(
         .flatten()
         .unwrap_or_else(|| user_id.clone());
 
-    let mime = content_type_for_filename(&transfer.filename);
+    let mime = if transfer.encrypted_client_side != 0 {
+        "application/octet-stream"
+    } else {
+        content_type_for_filename(&transfer.filename)
+    };
     let now = chrono::Utc::now().to_rfc3339();
     let _ = sqlx::query(
-        "INSERT INTO vault_files (file_id, user_id, filename, mime_type, original_size, original_blake3, merkle_root, encrypted_client_side, exif_stripped, in_locked_safe, starred, archived, trashed, local_offloaded, album, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 0, 0, 0, 0, 0, 'Received Transfers', ?)",
+        "INSERT INTO vault_files (file_id, user_id, filename, mime_type, original_size, original_blake3, merkle_root, encrypted_client_side, exif_stripped, in_locked_safe, starred, archived, trashed, local_offloaded, album, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, 0, 0, 'Received Transfers', ?)",
     )
     .bind(&new_file_id)
     .bind(&recipient_user_id)
@@ -2452,6 +2502,7 @@ pub async fn handle_transfer_receive(
     .bind(recovered_bytes.len() as i64)
     .bind(&transfer.original_blake3)
     .bind(&transfer.merkle_root)
+    .bind(transfer.encrypted_client_side)
     .bind(&now)
     .execute(&pool)
     .await;
@@ -2497,6 +2548,7 @@ pub async fn handle_transfer_receive(
         "status": "RECEIVED_VERIFIED",
         "shards_used": health.valid_shards,
         "blake3_verified": true,
+        "encrypted_client_side": transfer.encrypted_client_side != 0,
         "file_id": new_file_id
     })))
 }

@@ -10,7 +10,10 @@ import {
   Server,
   Download,
   RefreshCw,
+  Lock,
+  Unlock,
 } from 'lucide-react';
+import { encryptFileClientSide, decryptFileClientSide } from '../../utils/webCrypto';
 
 interface TransferItem {
   id: string;
@@ -21,6 +24,7 @@ interface TransferItem {
   original_size: number;
   original_blake3: string;
   merkle_root: string;
+  encrypted_client_side?: boolean;
   status: string;
   shards_at_receive: number | null;
   created_at: string;
@@ -61,11 +65,15 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [recipientEmail, setRecipientEmail] = useState('user2@nighthawk.io');
   const [stripExif, setStripExif] = useState(true);
+  const [protectE2EE, setProtectE2EE] = useState(false);
+  const [e2eePassphrase, setE2eePassphrase] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [receivingId, setReceivingId] = useState<string | null>(null);
   const [healingMesh, setHealingMesh] = useState(false);
+  const [decryptPassMap, setDecryptPassMap] = useState<Record<string, string>>({});
+  const [decryptedUrlMap, setDecryptedUrlMap] = useState<Record<string, string>>({});
   const [receivedPreviewMap, setReceivedPreviewMap] = useState<
-    Record<string, { file_id: string; shards_used: number }>
+    Record<string, { file_id: string; shards_used: number; encrypted_client_side?: boolean }>
   >({});
 
   const loadInbox = useCallback(async () => {
@@ -90,12 +98,31 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
   const handleSendTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFile) return;
+    if (protectE2EE && e2eePassphrase.trim().length < 4) {
+      onToast('Enter a passphrase (4+ chars) to protect the payload.', '#B5363A');
+      return;
+    }
     setIsSending(true);
     try {
+      let fileToSend: Blob = selectedFile;
+      let sendName = selectedFile.name;
+
+      if (protectE2EE) {
+        const plain = await selectedFile.arrayBuffer();
+        const encrypted = await encryptFileClientSide(plain, e2eePassphrase.trim());
+        fileToSend = new Blob([encrypted.buffer as ArrayBuffer], {
+          type: 'application/octet-stream',
+        });
+        sendName = selectedFile.name.endsWith('.enc')
+          ? selectedFile.name
+          : `${selectedFile.name}.enc`;
+      }
+
       const fd = new FormData();
-      fd.append('file', selectedFile);
+      fd.append('file', fileToSend, sendName);
       fd.append('recipient_email', recipientEmail.trim() || 'user2@nighthawk.io');
       fd.append('strip_exif', String(stripExif));
+      fd.append('encrypted_client_side', String(protectE2EE));
 
       const res = await fetch(`${apiBase}/api/transfers/send`, {
         method: 'POST',
@@ -108,13 +135,40 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
         return;
       }
       setSelectedFile(null);
+      setE2eePassphrase('');
       await loadInbox();
       await onRefreshAll();
-      onToast(`12/12 shards staged on Middleman Mesh for ${data.recipient_email}!`, '#7A9E7E');
+      onToast(
+        protectE2EE
+          ? `Protected E2EE payload staged on Middleman Mesh for ${data.recipient_email} (Middleman cannot view plaintext)!`
+          : `12/12 shards staged on Middleman Mesh for ${data.recipient_email}!`,
+        '#7A9E7E'
+      );
     } catch {
       onToast('Network error staging transfer.', '#B5363A');
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleDecryptTransfer = async (transferId: string, fileId: string) => {
+    const pass = decryptPassMap[transferId] || '';
+    if (!pass) {
+      onToast('Enter the sender passphrase to decrypt.', '#B5363A');
+      return;
+    }
+    try {
+      const res = await fetch(
+        `${apiBase}/api/vault/${fileId}/stream?token=${encodeURIComponent(token)}`
+      );
+      if (!res.ok) return;
+      const buf = await res.arrayBuffer();
+      const plain = await decryptFileClientSide(buf, pass);
+      const url = URL.createObjectURL(new Blob([plain.buffer as ArrayBuffer]));
+      setDecryptedUrlMap((prev) => ({ ...prev, [transferId]: url }));
+      onToast('Decrypted cleanly in browser memory!', '#7A9E7E');
+    } catch {
+      onToast('Wrong passphrase or corrupted ciphertext.', '#B5363A');
     }
   };
 
@@ -132,7 +186,11 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
       }
       setReceivedPreviewMap((prev) => ({
         ...prev,
-        [item.id]: { file_id: data.file_id, shards_used: data.shards_used },
+        [item.id]: {
+          file_id: data.file_id,
+          shards_used: data.shards_used,
+          encrypted_client_side: Boolean(data.encrypted_client_side || item.encrypted_client_side),
+        },
       }));
       await loadInbox();
       await onRefreshAll();
@@ -219,7 +277,7 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
               />
             </div>
 
-            <div className="md:col-span-3 flex items-center justify-between gap-2">
+            <div className="md:col-span-3 flex flex-col gap-1.5">
               <label className="flex items-center gap-1.5 text-[11px] text-[#2D2D2D] cursor-pointer">
                 <input
                   type="checkbox"
@@ -229,8 +287,33 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
                 />
                 <span>Strip GPS/EXIF</span>
               </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-[#2D2D2D] cursor-pointer font-medium">
+                <input
+                  type="checkbox"
+                  checked={protectE2EE}
+                  onChange={(e) => setProtectE2EE(e.target.checked)}
+                  className="accent-[#4D8FB8]"
+                />
+                <Lock className="w-3 h-3 text-[#4D8FB8]" />
+                <span>Protect (E2EE Lock)</span>
+              </label>
             </div>
           </div>
+
+          {protectE2EE && (
+            <div className="bg-[#EAF3F9]/60 border border-[#B8D4E8] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <span className="text-[11px] text-[#4D8FB8] font-semibold flex items-center gap-1.5 shrink-0">
+                <Lock className="w-3.5 h-3.5" /> Zero-Knowledge Passphrase:
+              </span>
+              <input
+                type="password"
+                value={e2eePassphrase}
+                onChange={(e) => setE2eePassphrase(e.target.value)}
+                placeholder="Middleman cannot view file without this key..."
+                className="flex-1 px-3 py-1.5 rounded-lg bg-[#FFFFFF] border border-[#B8D4E8] text-xs outline-none"
+              />
+            </div>
+          )}
 
           <button
             type="submit"
@@ -308,6 +391,11 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {item.encrypted_client_side && (
+                        <span className="text-[10px] font-mono-tech px-2.5 py-1 rounded-full bg-[#1A1A1A] text-[#FAF7F2] font-semibold flex items-center gap-1">
+                          <Lock className="w-3 h-3 text-[#7BAFD4]" /> Protected E2EE
+                        </span>
+                      )}
                       <span
                         className="text-[10px] font-mono-tech px-2.5 py-1 rounded-full border font-semibold flex items-center gap-1"
                         style={{
@@ -394,12 +482,39 @@ export const TransferWorkspace: React.FC<TransferWorkspaceProps> = ({
                           <ShieldCheck className="w-3.5 h-3.5" /> Verified in Vault
                         </span>
                       </div>
-                      {isImageName(item.filename) && (
-                        <img
-                          src={`${apiBase}/api/vault/${previewInfo.file_id}/stream?token=${encodeURIComponent(token)}`}
-                          alt={`Recovered ${item.filename}`}
-                          className="w-full max-h-56 object-contain rounded-lg bg-[#FFFFFF] border border-[#B4CDB6]"
-                        />
+                      {previewInfo.encrypted_client_side && !decryptedUrlMap[item.id] ? (
+                        <div className="bg-[#FFFFFF] border border-[#B4CDB6] rounded-lg p-3 flex flex-col sm:flex-row gap-2 items-center">
+                          <span className="text-[11px] text-[#2D2D2D] font-medium flex items-center gap-1 shrink-0">
+                            <Unlock className="w-3.5 h-3.5 text-[#4D8FB8]" /> Enter Passphrase to Decrypt:
+                          </span>
+                          <input
+                            type="password"
+                            value={decryptPassMap[item.id] || ''}
+                            onChange={(e) =>
+                              setDecryptPassMap((prev) => ({ ...prev, [item.id]: e.target.value }))
+                            }
+                            placeholder="Passphrase..."
+                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#D4D0CA] text-xs outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleDecryptTransfer(item.id, previewInfo.file_id)}
+                            className="px-3 py-1.5 rounded-lg bg-[#4D8FB8] hover:bg-[#3F7CA3] text-white text-xs font-semibold"
+                          >
+                            Decrypt in Browser
+                          </button>
+                        </div>
+                      ) : (
+                        (decryptedUrlMap[item.id] || isImageName(item.filename)) && (
+                          <img
+                            src={
+                              decryptedUrlMap[item.id] ||
+                              `${apiBase}/api/vault/${previewInfo.file_id}/stream?token=${encodeURIComponent(token)}`
+                            }
+                            alt={`Recovered ${item.filename}`}
+                            className="w-full max-h-56 object-contain rounded-lg bg-[#FFFFFF] border border-[#B4CDB6]"
+                          />
+                        )
                       )}
                     </div>
                   )}

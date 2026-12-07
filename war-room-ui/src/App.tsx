@@ -681,32 +681,38 @@ export const App: React.FC = () => {
             </span>
           </div>
 
-          {/* Center: Segmented 3-Tab Switcher */}
-          <nav className="flex items-center gap-1 p-1 rounded-full bg-[#F5F0E8] border border-[#E8E4DC] text-xs font-medium">
-            {(
-              [
-                { id: 'vault', label: 'Vault' },
-                { id: 'mesh', label: 'Mesh Lab' },
-                { id: 'plans', label: 'Plans & Quota' },
-              ] as { id: WorkspaceTab; label: string }[]
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  playTactileClick();
-                  setActiveTab(tab.id);
-                }}
-                className={`px-3.5 py-1.5 rounded-full transition-all ${
-                  activeTab === tab.id
-                    ? 'bg-[#1A1A1A] text-[#FAF7F2] shadow-sm'
-                    : 'text-[#6B6B6B] hover:text-[#1A1A1A]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </nav>
+          {/* Center: Segmented Tab Switcher (Middleman locked to Mesh Lab) */}
+          {user.email === 'mesh@nighthawk.io' ? (
+            <div className="px-4 py-1.5 rounded-full bg-[#1A1A1A] text-[#FAF7F2] text-xs font-medium">
+              Mesh Lab &middot; Middleman Operator (Zero-Trust)
+            </div>
+          ) : (
+            <nav className="flex items-center gap-1 p-1 rounded-full bg-[#F5F0E8] border border-[#E8E4DC] text-xs font-medium">
+              {(
+                [
+                  { id: 'vault', label: 'Vault' },
+                  { id: 'mesh', label: 'Mesh Lab' },
+                  { id: 'plans', label: 'Plans & Quota' },
+                ] as { id: WorkspaceTab; label: string }[]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    playTactileClick();
+                    setActiveTab(tab.id);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-full transition-all ${
+                    activeTab === tab.id
+                      ? 'bg-[#1A1A1A] text-[#FAF7F2] shadow-sm'
+                      : 'text-[#6B6B6B] hover:text-[#1A1A1A]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+          )}
 
           {/* Right: Quota Pill, Phone QR, Security Shield, Rain Toggle, User Logout */}
           <div className="flex items-center gap-2">
@@ -817,6 +823,7 @@ export const App: React.FC = () => {
           <MeshLabView
             apiBase={API_BASE}
             token={token}
+            userEmail={user.email}
             snapshot={state}
             vaultFiles={vaultFiles}
             logs={logs}
