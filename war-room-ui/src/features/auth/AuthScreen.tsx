@@ -287,9 +287,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ apiBase, onAuthenticated
           <span>Instant Demo Account Login (demo@nighthawk.io)</span>
         </button>
 
-        <p className="text-[11px] text-center text-white/45 font-mono-tech">
-          Default Private Safe PIN: <span className="text-white/80 font-semibold">1234</span>
-        </p>
+        <div className="pt-2 border-t border-white/10 space-y-1 text-center">
+          <p className="text-[11px] text-white/50 font-mono-tech">
+            Default Private Safe PIN: <span className="text-white/90 font-semibold">1234</span>
+          </p>
+          <p className="text-[10px] text-white/35 font-mono-tech tracking-wider">
+            RS(8,4) GF(2⁸) &bull; BLAKE3 MERKLE &bull; AES-256-GCM &bull; ARGON2ID
+          </p>
+        </div>
       </div>
     </div>
   );

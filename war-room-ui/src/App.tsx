@@ -670,13 +670,17 @@ export const App: React.FC = () => {
               </span>
             </div>
             <span
-              className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-mono-tech font-semibold border"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono-tech font-semibold border"
               style={{
                 backgroundColor: meshStatusBadge.bg,
                 borderColor: meshStatusBadge.border,
                 color: meshStatusBadge.color,
               }}
             >
+              <span
+                className="w-1.5 h-1.5 rounded-full animate-pulse"
+                style={{ backgroundColor: meshStatusBadge.color }}
+              />
               {meshStatusBadge.text}
             </span>
           </div>
@@ -716,17 +720,33 @@ export const App: React.FC = () => {
 
           {/* Right: Quota Pill, Phone QR, Security Shield, Rain Toggle, User Logout */}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('plans')}
-              className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#E8E4DC] hover:border-[#7BAFD4] text-[11px] font-mono-tech text-[#1A1A1A]"
-              title="View Storage Quota & Plans"
-            >
-              <HardDrive className="w-3.5 h-3.5 text-[#4D8FB8]" />
-              <span>
-                {formatQuotaShort(state.logical_used_bytes)} / {formatQuotaShort(state.storage_limit_bytes)}
-              </span>
-            </button>
+            {user.email !== 'mesh@nighthawk.io' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('plans')}
+                className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#E8E4DC] hover:border-[#7BAFD4] text-[11px] font-mono-tech text-[#1A1A1A] transition-colors"
+                title="View Storage Quota & Plans"
+              >
+                <HardDrive className="w-3.5 h-3.5 text-[#4D8FB8]" />
+                <span>
+                  {formatQuotaShort(state.logical_used_bytes)} / {formatQuotaShort(state.storage_limit_bytes)}
+                </span>
+                <span className="w-10 h-1.5 rounded-full bg-[#E8E4DC] overflow-hidden">
+                  <span
+                    className="block h-full bg-gradient-to-r from-[#4D8FB8] to-[#7A9E7E] rounded-full"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(
+                          4,
+                          (state.logical_used_bytes / Math.max(1, state.storage_limit_bytes)) * 100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

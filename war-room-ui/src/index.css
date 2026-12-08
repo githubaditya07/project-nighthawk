@@ -372,3 +372,40 @@ body.storm-stress #backdrop-fade {
 #toast-banner {
   transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease;
 }
+
+
+/* Tactile SaaS micro-interactions & layered card depth */
+.editorial-card {
+  background-color: #FFFFFF;
+  border: 1px solid #E8E4DC;
+  box-shadow:
+    0 1px 2px rgba(26, 26, 26, 0.04),
+    0 8px 24px -4px rgba(26, 26, 26, 0.045);
+  transition: box-shadow 220ms ease, border-color 220ms ease, transform 220ms ease;
+}
+
+.editorial-card:hover {
+  box-shadow:
+    0 2px 4px rgba(26, 26, 26, 0.05),
+    0 12px 30px -6px rgba(77, 143, 184, 0.09);
+}
+
+button:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+/* Crisp custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(107, 107, 107, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(107, 107, 107, 0.45);
+}

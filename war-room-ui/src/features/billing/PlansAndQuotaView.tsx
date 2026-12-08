@@ -36,6 +36,7 @@ export const PlansAndQuotaView: React.FC<PlansAndQuotaViewProps> = ({
   onToast,
 }) => {
   const [plans, setPlans] = useState<PlanTier[]>([]);
+  const [annualBilling, setAnnualBilling] = useState(false);
   const [testMode, setTestMode] = useState(true);
   const [checkoutPlan, setCheckoutPlan] = useState<PlanTier | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -152,32 +153,80 @@ export const PlansAndQuotaView: React.FC<PlansAndQuotaViewProps> = ({
         </div>
       </div>
 
+      {/* Billing Cycle Toggle */}
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h3 className="font-serif-editorial text-2xl text-[#1A1A1A]">
+            Storage Plans &amp; Cluster Quotas
+          </h3>
+          <p className="text-xs text-[#6B6B6B]">
+            50% lower hardware footprint than traditional 3&times; cloud replication.
+          </p>
+        </div>
+        <div className="inline-flex items-center p-1 rounded-full bg-[#FFFFFF] border border-[#E8E4DC] text-xs font-medium">
+          <button
+            type="button"
+            onClick={() => setAnnualBilling(false)}
+            className={`px-3.5 py-1.5 rounded-full transition-all ${
+              !annualBilling ? 'bg-[#1A1A1A] text-white' : 'text-[#6B6B6B]'
+            }`}
+          >
+            Monthly
+          </button>
+          <button
+            type="button"
+            onClick={() => setAnnualBilling(true)}
+            className={`px-3.5 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+              annualBilling ? 'bg-[#1A1A1A] text-white' : 'text-[#6B6B6B]'
+            }`}
+          >
+            <span>Annual</span>
+            <span className="text-[10px] font-mono-tech px-1.5 py-0.2 rounded-full bg-[#EAF2EA] text-[#7A9E7E] font-semibold">
+              -20%
+            </span>
+          </button>
+        </div>
+      </div>
+
       {/* 4 Pricing Tier Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
         {plans.map((plan) => {
           const isActive = snapshot.active_plan === plan.id;
+          const isPopular = plan.id === 'vault_pro';
+          const displayPrice = annualBilling ? Math.round(plan.price_inr * 0.8) : plan.price_inr;
           return (
             <div
               key={plan.id}
-              className={`editorial-card rounded-2xl p-6 flex flex-col justify-between space-y-5 border-2 transition-all ${
-                isActive ? 'border-[#4D8FB8] bg-[#FFFFFF]' : 'border-[#E8E4DC]'
+              className={`editorial-card rounded-2xl p-6 flex flex-col justify-between space-y-5 border-2 transition-all relative ${
+                isActive
+                  ? 'border-[#4D8FB8] bg-[#FFFFFF]'
+                  : isPopular
+                  ? 'border-[#7BAFD4]/60 bg-[#FFFFFF]'
+                  : 'border-[#E8E4DC]'
               }`}
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-base text-[#1A1A1A]">{plan.name}</span>
-                  {isActive && (
+                  {isActive ? (
                     <span className="text-[10px] font-mono-tech px-2.5 py-0.5 rounded-full bg-[#EAF3F9] border border-[#B8D4E8] text-[#4D8FB8] font-semibold">
                       ACTIVE
                     </span>
-                  )}
+                  ) : isPopular ? (
+                    <span className="text-[10px] font-mono-tech px-2.5 py-0.5 rounded-full bg-[#FBF2E8] border border-[#E8C89A] text-[#C8853A] font-semibold">
+                      POPULAR
+                    </span>
+                  ) : null}
                 </div>
 
                 <div>
                   <span className="text-3xl font-bold text-[#1A1A1A]">
-                    &#8377;{plan.price_inr.toLocaleString()}
+                    &#8377;{displayPrice.toLocaleString()}
                   </span>
-                  <span className="text-xs text-[#6B6B6B]"> / month</span>
+                  <span className="text-xs text-[#6B6B6B]">
+                    {' '}
+                    / month {annualBilling && plan.price_inr > 0 ? '(billed yearly)' : ''}
+                  </span>
                 </div>
 
                 <div className="inline-block text-xs font-mono-tech px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#E8E4DC] text-[#1A1A1A]">

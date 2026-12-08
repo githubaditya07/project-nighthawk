@@ -552,7 +552,7 @@ pub async fn handle_vault_stream(
         .into_response()
 }
 
-/// Minimal pure-Rust uncompressed PNG generator for procedural demo photos.
+/// Pure-Rust uncompressed PNG generator producing 6 realistic scenes for demo albums.
 fn build_procedural_png(width: u32, height: u32, seed: u8) -> Vec<u8> {
     fn crc32(data: &[u8]) -> u32 {
         let mut crc: u32 = 0xFFFF_FFFF;
@@ -574,20 +574,160 @@ fn build_procedural_png(width: u32, height: u32, seed: u8) -> Vec<u8> {
         crc_in.extend_from_slice(data);
         out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
     }
+    #[inline]
+    fn lerp(a: f32, b: f32, t: f32) -> f32 {
+        a + (b - a) * t.clamp(0.0, 1.0)
+    }
+    #[inline]
+    fn to_u8(v: f32) -> u8 {
+        v.clamp(0.0, 255.0) as u8
+    }
 
     let mut raw = Vec::with_capacity((height * (1 + width * 3)) as usize);
     for y in 0..height {
-        raw.push(0); // filter type 0
+        raw.push(0);
+        let fy = (y as f32) / (height as f32);
         for x in 0..width {
             let fx = (x as f32) / (width as f32);
-            let fy = (y as f32) / (height as f32);
-            let wave = ((fx * 6.0 + (seed as f32)).sin() * 0.5 + 0.5) * 90.0;
-            let r = ((seed as f32 * 43.0 + fx * 140.0 + wave) as u32 % 255) as u8;
-            let g = ((seed as f32 * 71.0 + fy * 160.0 + (1.0 - fx) * 60.0) as u32 % 255) as u8;
-            let b = ((seed as f32 * 97.0 + (1.0 - fy) * 180.0 + wave * 0.5) as u32 % 255) as u8;
-            raw.push(r);
-            raw.push(g);
-            raw.push(b);
+            let (r, g, b): (f32, f32, f32) = match seed {
+                // 1: Alpine Dawn Ridge + Sun + Mountain Lake Reflection
+                1 => {
+                    let sky_r = lerp(52.0, 238.0, fy * 1.45);
+                    let sky_g = lerp(74.0, 158.0, fy * 1.35);
+                    let sky_b = lerp(128.0, 132.0, fy * 1.2);
+                    let dx = fx - 0.72;
+                    let dy = (fy - 0.34) * (height as f32 / width as f32);
+                    let sun_d = (dx * dx + dy * dy).sqrt();
+                    let sun_glow = (-sun_d * 9.5).exp();
+                    let peak1 = 0.62 - 0.28 * (-((fx - 0.32) * 5.2).powi(2)).exp() + 0.02 * (fx * 28.0).sin();
+                    let peak2 = 0.68 - 0.22 * (-((fx - 0.68) * 4.5).powi(2)).exp() + 0.015 * (fx * 35.0).cos();
+                    let water_line = 0.72;
+                    if fy > water_line {
+                        let ripple = 0.012 * ((fy * 95.0) + (fx * 18.0)).sin();
+                        let refl_sun = (-((fx + ripple - 0.72).abs()) * 11.0).exp() * (1.0 - (fy - water_line));
+                        (
+                            lerp(36.0, 78.0, fy) + refl_sun * 195.0,
+                            lerp(54.0, 92.0, fy) + refl_sun * 145.0,
+                            lerp(88.0, 118.0, fy) + refl_sun * 85.0,
+                        )
+                    } else if fy > peak2 {
+                        let snow = if fy < peak2 + 0.045 { (1.0 - (fy - peak2) / 0.045) * 120.0 } else { 0.0 };
+                        (38.0 + snow, 46.0 + snow, 64.0 + snow)
+                    } else if fy > peak1 {
+                        let snow = if fy < peak1 + 0.055 { (1.0 - (fy - peak1) / 0.055) * 140.0 } else { 0.0 };
+                        (56.0 + snow * 0.85, 68.0 + snow * 0.9, 92.0 + snow)
+                    } else {
+                        (sky_r + sun_glow * 120.0, sky_g + sun_glow * 95.0, sky_b + sun_glow * 40.0)
+                    }
+                }
+                // 2: Coastal Golden Horizon
+                2 => {
+                    let horizon = 0.54;
+                    if fy < horizon {
+                        let t = fy / horizon;
+                        let dx = fx - 0.48;
+                        let dy = (fy - 0.44) * 0.7;
+                        let d = (dx * dx + dy * dy).sqrt();
+                        let glow = (-d * 8.0).exp();
+                        let core = if d < 0.055 { 1.0 } else { 0.0 };
+                        (
+                            lerp(28.0, 245.0, t) + glow * 90.0 + core * 60.0,
+                            lerp(42.0, 146.0, t) + glow * 80.0 + core * 80.0,
+                            lerp(88.0, 102.0, t) + glow * 30.0,
+                        )
+                    } else {
+                        let depth = (fy - horizon) / (1.0 - horizon);
+                        let wave = ((fx * 24.0 + fy * 40.0).sin() * 0.5 + 0.5) * 18.0;
+                        let path = (-((fx - 0.48).abs()) * (7.0 + depth * 6.0)).exp();
+                        (
+                            lerp(24.0, 14.0, depth) + path * 180.0 + wave * 0.4,
+                            lerp(64.0, 38.0, depth) + path * 125.0 + wave * 0.7,
+                            lerp(98.0, 68.0, depth) + path * 65.0 + wave,
+                        )
+                    }
+                }
+                // 3: Nighthawk Telemetry Blueprint (12-Node Polar Ring Schematic)
+                3 => {
+                    let dx = fx - 0.5;
+                    let dy = (fy - 0.5) * (height as f32 / width as f32);
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let grid = ((x % 24 == 0) || (y % 24 == 0)) as u8 as f32;
+                    let ring = if (dist - 0.26).abs() < 0.006 || (dist - 0.14).abs() < 0.004 { 1.0 } else { 0.0 };
+                    let mut node_glow = 0.0f32;
+                    for i in 0..12 {
+                        let a = (i as f32) * std::f32::consts::TAU / 12.0;
+                        let nx = 0.5 + 0.26 * a.cos();
+                        let ny = 0.5 + 0.26 * a.sin() * (width as f32 / height as f32);
+                        let nd = ((fx - nx).powi(2) + ((fy - ny) * (height as f32 / width as f32)).powi(2)).sqrt();
+                        node_glow = node_glow.max((-nd * 45.0).exp());
+                    }
+                    (
+                        14.0 + grid * 12.0 + ring * 55.0 + node_glow * 70.0,
+                        22.0 + grid * 18.0 + ring * 130.0 + node_glow * 185.0,
+                        34.0 + grid * 26.0 + ring * 175.0 + node_glow * 210.0,
+                    )
+                }
+                // 4: Monsoon Mist Forest Ridges
+                4 => {
+                    let r1 = 0.42 + 0.05 * (fx * 9.0).sin() + 0.02 * (fx * 23.0).cos();
+                    let r2 = 0.58 + 0.06 * (fx * 7.0 + 1.5).sin();
+                    let r3 = 0.74 + 0.04 * (fx * 11.0 + 2.7).cos();
+                    let rain = if ((x + y / 3) % 19 == 0) && ((y % 11) < 5) { 26.0 } else { 0.0 };
+                    if fy > r3 {
+                        (26.0 + rain, 48.0 + rain, 42.0 + rain)
+                    } else if fy > r2 {
+                        (48.0 + rain, 78.0 + rain, 66.0 + rain)
+                    } else if fy > r1 {
+                        (82.0 + rain, 114.0 + rain, 102.0 + rain)
+                    } else {
+                        (lerp(178.0, 218.0, fy), lerp(192.0, 224.0, fy), lerp(196.0, 218.0, fy))
+                    }
+                }
+                // 5: Studio Optical Bokeh Portrait Lighting
+                5 => {
+                    let mut rr = lerp(18.0, 42.0, fy);
+                    let mut gg = lerp(22.0, 34.0, fy);
+                    let mut bb = lerp(36.0, 56.0, fx);
+                    let orbs = [
+                        (0.24f32, 0.34f32, 0.14f32, 232.0f32, 138.0f32, 92.0f32),
+                        (0.68, 0.30, 0.17, 110.0, 178.0, 218.0),
+                        (0.46, 0.62, 0.19, 122.0, 176.0, 136.0),
+                        (0.78, 0.68, 0.12, 240.0, 196.0, 118.0),
+                    ];
+                    for (ox, oy, rad, cr, cg, cb) in orbs {
+                        let d = ((fx - ox).powi(2) + ((fy - oy) * 0.7).powi(2)).sqrt();
+                        if d < rad {
+                            let rim = 0.38 + 0.45 * (d / rad).powi(2);
+                            rr += cr * rim;
+                            gg += cg * rim;
+                            bb += cb * rim;
+                        }
+                    }
+                    (rr, gg, bb)
+                }
+                // 6: Mesh Architecture Parity & Data Block Diagram
+                _ => {
+                    let bg = (246.0 - fy * 16.0, 242.0 - fy * 14.0, 234.0 - fy * 12.0);
+                    let grid = if x % 20 == 0 || y % 20 == 0 { -10.0 } else { 0.0 };
+                    // Draw 12 shard blocks cleanly arranged in 2 rows
+                    let col = ((fx * 6.0) as i32).clamp(0, 5);
+                    let in_top = fy > 0.22 && fy < 0.44;
+                    let in_bot = fy > 0.56 && fy < 0.78;
+                    let cell_x = (fx * 6.0).fract();
+                    if (in_top || in_bot) && cell_x > 0.12 && cell_x < 0.88 {
+                        if in_top || col < 2 {
+                            (77.0, 143.0, 184.0) // D0..D7 Powder Blue
+                        } else {
+                            (122.0, 158.0, 126.0) // P0..P3 Sage Parity
+                        }
+                    } else {
+                        (bg.0 + grid, bg.1 + grid, bg.2 + grid)
+                    }
+                }
+            };
+            raw.push(to_u8(r));
+            raw.push(to_u8(g));
+            raw.push(to_u8(b));
         }
     }
 
@@ -665,7 +805,7 @@ pub async fn handle_seed_demo(
     let mut last_shards: Vec<Vec<u8>> = Vec::new();
 
     for (idx, (fname, album, starred, seed)) in demo_specs.iter().enumerate() {
-        let png_bytes = build_procedural_png(240, 160, *seed);
+        let png_bytes = build_procedural_png(360, 240, *seed);
         let blake3 = hash_bytes(&png_bytes);
         let (shards, shard_len) = encode_rs84(&png_bytes)
             .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;

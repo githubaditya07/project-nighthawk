@@ -100,6 +100,8 @@ export const TopologyRing: React.FC<TopologyRingProps> = ({
           <circle cx={center} cy={center} r={radius} fill="none" stroke="#D4D0CA" strokeWidth="1.25" strokeDasharray="4 4" />
           <circle cx={center} cy={center} r={radius * 0.62} fill="none" stroke="#E8E4DC" strokeWidth="1" strokeDasharray="2 4" />
           <circle cx={center} cy={center} r={radius + 42} fill="none" stroke="#E8E4DC" strokeWidth="0.75" opacity="0.65" />
+          <line x1={center} y1={center - radius - 42} x2={center} y2={center + radius + 42} stroke="#E8E4DC" strokeWidth="0.65" opacity="0.55" />
+          <line x1={center - radius - 42} y1={center} x2={center + radius + 42} y2={center} stroke="#E8E4DC" strokeWidth="0.65" opacity="0.55" />
 
           {/* Central NIGHTHAWK Coordinator Hub */}
           <g filter="url(#softShadow)">
@@ -189,11 +191,24 @@ export const TopologyRing: React.FC<TopologyRingProps> = ({
                   x2={x}
                   y2={y}
                   stroke={lineStroke}
-                  strokeWidth={isSelected ? '2.25' : isTransferring ? '2' : '1.15'}
-                  strokeDasharray={isTransferring ? '6 4' : 'none'}
+                  strokeWidth={isSelected ? '2.25' : isTransferring ? '2' : '1.25'}
+                  strokeDasharray={
+                    isTransferring ? '6 4' : node.status === 'Offline' ? '3 4' : 'none'
+                  }
                   className={`node-transition ${isTransferring ? 'animate-dash' : ''}`}
-                  opacity={node.status === 'Offline' ? 0.5 : isTransferring ? 0.95 : 0.6}
+                  opacity={node.status === 'Offline' ? 0.35 : isTransferring ? 0.95 : 0.65}
                 />
+
+                {/* Live Online Pulse Dot */}
+                {node.status === 'Online' && (
+                  <circle
+                    cx={(center + x) / 2}
+                    cy={(center + y) / 2}
+                    r={2.5}
+                    fill="#7A9E7E"
+                    opacity={0.75}
+                  />
+                )}
 
                 {/* Selected Halo Ring */}
                 {isSelected && (

@@ -430,15 +430,15 @@ export const MediaVaultGallery: React.FC<MediaVaultGalleryProps> = ({
     }
   };
 
-  const sidebarItems: { id: SidebarSection; label: string; icon: React.ReactNode }[] = [
-    { id: 'photos', label: 'Photos', icon: <ImageIcon className="w-4 h-4" /> },
-    { id: 'favorites', label: 'Favorites', icon: <Star className="w-4 h-4" /> },
-    { id: 'albums', label: 'Albums', icon: <Folder className="w-4 h-4" /> },
-    { id: 'encrypted', label: 'Encrypted', icon: <Shield className="w-4 h-4" /> },
-    { id: 'mesh_only', label: 'Mesh-Only', icon: <CloudOff className="w-4 h-4" /> },
-    { id: 'safe', label: 'Private Safe 🔒', icon: <Lock className="w-4 h-4" /> },
-    { id: 'archive', label: 'Archive', icon: <Archive className="w-4 h-4" /> },
-    { id: 'trash', label: 'Trash', icon: <Trash2 className="w-4 h-4" /> },
+  const sidebarItems: { id: SidebarSection; label: string; icon: React.ReactNode; count?: number }[] = [
+    { id: 'photos', label: 'Photos', icon: <ImageIcon className="w-4 h-4" />, count: files.filter((f) => !f.trashed && !f.archived && !f.in_locked_safe).length },
+    { id: 'favorites', label: 'Favorites', icon: <Star className="w-4 h-4" />, count: files.filter((f) => f.starred && !f.trashed).length },
+    { id: 'albums', label: 'Albums', icon: <Folder className="w-4 h-4" />, count: files.filter((f) => Boolean(f.album) && !f.trashed).length },
+    { id: 'encrypted', label: 'Encrypted', icon: <Shield className="w-4 h-4" />, count: files.filter((f) => f.encrypted_client_side && !f.trashed).length },
+    { id: 'mesh_only', label: 'Mesh-Only', icon: <CloudOff className="w-4 h-4" />, count: files.filter((f) => f.local_offloaded && !f.trashed).length },
+    { id: 'safe', label: 'Private Safe 🔒', icon: <Lock className="w-4 h-4" />, count: files.filter((f) => f.in_locked_safe && !f.trashed).length },
+    { id: 'archive', label: 'Archive', icon: <Archive className="w-4 h-4" />, count: files.filter((f) => f.archived && !f.trashed).length },
+    { id: 'trash', label: 'Trash', icon: <Trash2 className="w-4 h-4" />, count: files.filter((f) => f.trashed).length },
   ];
 
   return (
@@ -454,14 +454,21 @@ export const MediaVaultGallery: React.FC<MediaVaultGalleryProps> = ({
                 setSection(item.id);
                 if (item.id === 'safe') touchSafe();
               }}
-              className={`flex items-center gap-3 px-4 py-2.5 rounded-full text-xs font-medium transition-all ${
+              className={`flex items-center justify-between gap-2 px-4 py-2.5 rounded-full text-xs font-medium transition-all ${
                 section === item.id
                   ? 'bg-[#EAF3F9] text-[#4D8FB8] font-semibold border border-[#B8D4E8]'
                   : 'text-[#2D2D2D] hover:bg-[#FAF7F2]'
               }`}
             >
-              {item.icon}
-              <span>{item.label}</span>
+              <span className="flex items-center gap-3">
+                {item.icon}
+                <span>{item.label}</span>
+              </span>
+              {typeof item.count === 'number' && item.count > 0 && (
+                <span className="text-[10px] font-mono-tech px-1.5 py-0.5 rounded-full bg-[#FFFFFF]/80 border border-[#E8E4DC] text-[#6B6B6B]">
+                  {item.count}
+                </span>
+              )}
             </button>
           ))}
         </aside>
