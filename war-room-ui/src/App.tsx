@@ -9,6 +9,8 @@ import {
   X,
   Copy,
   Smartphone,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { SystemSnapshot, NodeInfo, TelemetryEvent, DropletStats, VaultFileItem } from './types';
 import { AuthScreen, AuthUser } from './features/auth/AuthScreen';
@@ -66,6 +68,20 @@ export const App: React.FC = () => {
   const [simLabel, setSimLabel] = useState<string | null>(null);
   const [scrubberEnabled, setScrubberEnabled] = useState<boolean>(false);
   const [rainEnabled, setRainEnabled] = useState<boolean>(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const saved = localStorage.getItem('nighthawk_theme');
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', darkMode);
+    }
+    localStorage.setItem('nighthawk_theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
 
   const [securityOpen, setSecurityOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
@@ -765,6 +781,22 @@ export const App: React.FC = () => {
               title="Privacy & Security Center"
             >
               <ShieldCheck className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playTactileClick();
+                setDarkMode((d) => !d);
+              }}
+              className="p-2 rounded-full bg-[#FAF7F2] border border-[#E8E4DC] hover:border-[#7BAFD4] transition-colors"
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {darkMode ? (
+                <Sun className="w-4 h-4 text-[#C8853A]" />
+              ) : (
+                <Moon className="w-4 h-4 text-[#6B6B6B]" />
+              )}
             </button>
 
             <button

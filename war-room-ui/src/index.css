@@ -409,3 +409,134 @@ button:not(:disabled):active {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(107, 107, 107, 0.45);
 }
+
+
+/* ============================================================
+   NIGHTHAWK MIDNIGHT AEROSPACE DARK MODE (html.dark)
+   ============================================================ */
+html.dark,
+html.dark body {
+  background-color: #0B0F17 !important;
+  color: #E6EDF3 !important;
+}
+
+html.dark .bg-\[\#F5F0E8\],
+html.dark .bg-beige {
+  background-color: #0B0F17 !important;
+}
+
+html.dark .bg-\[\#FFFFFF\],
+html.dark .bg-\[\#FFFFFF\]\/95,
+html.dark .bg-\[\#FFFFFF\]\/90,
+html.dark .bg-\[\#FFFFFF\]\/80,
+html.dark .bg-white,
+html.dark .editorial-card {
+  background-color: #131922 !important;
+  border-color: #252E3E !important;
+  color: #E6EDF3;
+}
+
+html.dark .editorial-card {
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    0 12px 32px -6px rgba(0, 0, 0, 0.45) !important;
+}
+
+html.dark .bg-\[\#FAF7F2\],
+html.dark .bg-\[\#FAF8F5\],
+html.dark .bg-beige-light {
+  background-color: #1A2230 !important;
+  border-color: #2A3548 !important;
+}
+
+html.dark .bg-\[\#1A1A1A\] {
+  background-color: #2A3950 !important;
+  color: #F0F6FC !important;
+}
+
+html.dark button.bg-\[\#1A1A1A\],
+html.dark nav .bg-\[\#1A1A1A\],
+html.dark .bg-\[\#1A1A1A\].text-\[\#FAF7F2\] {
+  background-color: #4D8FB8 !important;
+  color: #FFFFFF !important;
+}
+
+html.dark button.bg-\[\#1A1A1A\]:hover {
+  background-color: #3D7CA3 !important;
+}
+
+html.dark .text-\[\#1A1A1A\],
+html.dark .text-\[\#2D2D2D\],
+html.dark .text-charcoal {
+  color: #E6EDF3 !important;
+}
+
+html.dark .text-\[\#6B6B6B\],
+html.dark .text-mid-grey {
+  color: #94A3B8 !important;
+}
+
+html.dark .border-\[\#E8E4DC\],
+html.dark .border-\[\#D4D0CA\],
+html.dark .border-border {
+  border-color: #263143 !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="range"]),
+html.dark select,
+html.dark textarea {
+  background-color: #0F141D !important;
+  border-color: #2D384B !important;
+  color: #E6EDF3 !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748B !important;
+}
+
+/* Soft semantic dark badges */
+html.dark .bg-\[\#EAF2EA\],
+html.dark .bg-sage-bg {
+  background-color: rgba(122, 158, 126, 0.16) !important;
+  border-color: rgba(122, 158, 126, 0.4) !important;
+}
+
+html.dark .bg-\[\#FAEAEA\],
+html.dark .bg-cherry-bg {
+  background-color: rgba(181, 54, 58, 0.18) !important;
+  border-color: rgba(232, 170, 172, 0.4) !important;
+}
+
+html.dark .bg-\[\#FBF2E8\],
+html.dark .bg-amber-bg {
+  background-color: rgba(200, 133, 58, 0.18) !important;
+  border-color: rgba(232, 200, 154, 0.4) !important;
+}
+
+html.dark .bg-\[\#EAF3F9\] {
+  background-color: rgba(77, 143, 184, 0.18) !important;
+  border-color: rgba(123, 175, 212, 0.45) !important;
+}
+
+html.dark .hover\:bg-\[\#FAF7F2\]:hover,
+html.dark .hover\:bg-\[\#F5F0E8\]:hover,
+html.dark .hover\:bg-\[\#FFFFFF\]:hover {
+  background-color: #222C3D !important;
+}
+
+/* Dark mode TopologyRing SVG polish */
+html.dark svg circle[fill="#FFFFFF"] {
+  fill: #131922;
+}
+html.dark svg circle[stroke="#D4D0CA"],
+html.dark svg circle[stroke="#E8E4DC"],
+html.dark svg line[stroke="#E8E4DC"] {
+  stroke: #2A3548;
+}
+html.dark svg text[fill="#1A1A1A"] {
+  fill: #E6EDF3;
+}
+html.dark svg text[fill="#6B6B6B"] {
+  fill: #94A3B8;
+}
