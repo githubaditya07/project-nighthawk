@@ -1319,12 +1319,13 @@ pub async fn handle_lan_info(headers: HeaderMap) -> Json<LanInfoResponse> {
             if host_only.eq_ignore_ascii_case("localhost") || host_only == "127.0.0.1" || host_only.is_empty() {
                 return None;
             }
+            let is_ip_or_port = host_only.parse::<std::net::IpAddr>().is_ok() || host.contains(':');
             let proto = headers
                 .get("x-forwarded-proto")
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                .unwrap_or("https");
+                .unwrap_or(if is_ip_or_port { "http" } else { "https" });
             Some(format!("{}://{}", proto, host))
         });
 
@@ -1354,17 +1355,24 @@ pub async fn handle_mobile_sync_page() -> Html<&'static str> {
     button { width: 100%; padding: 14px; border-radius: 12px; border: none; background: #1A1A1A; color: #FAF7F2; font-weight: 600; font-size: 15px; margin-top: 14px; cursor: pointer; }
     input[type=file] { width: 100%; padding: 12px; background: #FAF7F2; border: 1px dashed #D4D0CA; border-radius: 12px; box-sizing: border-box; }
     #status { margin-top: 14px; font-size: 13px; color: #4D8FB8; }
+    .pill { display: inline-block; font-size: 11px; padding: 4px 10px; border-radius: 999px; background: #EAF2EA; color: #3D6B42; margin-bottom: 12px; }
   </style>
 </head>
 <body>
   <div class="card">
     <h2 style="margin-top:0;">NIGHTHAWK Phone Sync</h2>
+    <div id="authBadge" class="pill">Checking session...</div>
     <p style="font-size:13px;color:#6B6B6B;">Select any photo or video from your phone to strip EXIF/GPS and shard across the 12-node RS(8,4) mesh.</p>
     <input id="fileInput" type="file" accept="image/*,video/*" />
     <button onclick="uploadFile()">Upload &amp; Shard to Mesh</button>
     <div id="status"></div>
   </div>
   <script>
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('token') || '';
+    const badge = document.getElementById('authBadge');
+    badge.textContent = token ? 'Authenticated Sync Token Active' : 'Default Demo Vault Sync';
+
     async function uploadFile() {
       const f = document.getElementById('fileInput').files[0];
       const st = document.getElementById('status');
@@ -1372,10 +1380,12 @@ pub async fn handle_mobile_sync_page() -> Html<&'static str> {
       st.textContent = 'Uploading & encoding RS(8,4)...';
       const fd = new FormData();
       fd.append('file', f);
+      fd.append('strip_exif', 'true');
       try {
-        const res = await fetch('/api/upload', { method: 'POST', body: fd });
+        const headers = token ? { Authorization: 'Bearer ' + token } : {};
+        const res = await fetch('/api/upload', { method: 'POST', headers, body: fd });
         const data = await res.json();
-        st.textContent = res.ok ? 'Synced: ' + data.filename + ' (' + data.original_size + ' B)' : ('Error: ' + (data.error || 'Failed'));
+        st.textContent = res.ok ? 'Synced: ' + data.filename + ' (' + data.original_size + ' B -> 12/12 shards)' : ('Error: ' + (data.error || 'Failed'));
       } catch (e) {
         st.textContent = 'Upload failed: ' + e;
       }

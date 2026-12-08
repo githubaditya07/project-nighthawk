@@ -912,26 +912,36 @@ export const App: React.FC = () => {
             </div>
 
             {lanInfo ? (
-              <>
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(lanInfo.mobile_sync_url)}`}
-                  alt="Phone Sync QR"
-                  className="w-44 h-44 mx-auto rounded-2xl border border-[#E8E4DC] p-2 bg-white"
-                />
-                <div className="text-xs font-mono-tech break-all bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E8E4DC]">
-                  {lanInfo.mobile_sync_url}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(lanInfo.mobile_sync_url);
-                    showToast('Copied Mobile Sync URL!', '#7A9E7E');
-                  }}
-                  className="w-full py-2 rounded-xl bg-[#1A1A1A] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
-                >
-                  <Copy className="w-3.5 h-3.5" /> Copy Link
-                </button>
-              </>
+              (() => {
+                const syncUrlWithToken = token
+                  ? `${lanInfo.mobile_sync_url}?token=${encodeURIComponent(token)}`
+                  : lanInfo.mobile_sync_url;
+                return (
+                  <>
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(syncUrlWithToken)}`}
+                      alt="Phone Sync QR"
+                      className="w-44 h-44 mx-auto rounded-2xl border border-[#E8E4DC] p-2 bg-white"
+                    />
+                    <div className="text-[11px] font-mono-tech break-all bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E8E4DC] max-h-20 overflow-y-auto">
+                      {syncUrlWithToken}
+                    </div>
+                    <p className="text-[11px] text-[#6B6B6B] leading-relaxed">
+                      Scan with your phone camera (on the same Wi-Fi/hotspot or public HTTPS URL) to upload photos directly into <strong>{user.email}</strong>&apos;s Vault.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(syncUrlWithToken);
+                        showToast('Copied authenticated Mobile Sync URL!', '#7A9E7E');
+                      }}
+                      className="w-full py-2 rounded-xl bg-[#1A1A1A] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy Sync Link
+                    </button>
+                  </>
+                );
+              })()
             ) : (
               <div className="py-8 text-xs text-[#6B6B6B]">Detecting LAN interface...</div>
             )}
